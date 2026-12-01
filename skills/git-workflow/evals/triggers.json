@@ -1,0 +1,60 @@
+{
+  "skill_name": "git-workflow",
+  "triggers": [
+    {
+      "id": 1,
+      "query": "帮我把刚才改的代码分批提交，顺便检查一下提交信息是否符合规范",
+      "should_trigger": true
+    },
+    {
+      "id": 2,
+      "query": "开一个独立的 worktree 拉新分支开发，旧的已经合并完的 worktree 帮我清掉",
+      "should_trigger": true
+    },
+    {
+      "id": 3,
+      "query": "我刚才不小心 git reset --hard 把昨天提交的代码弄丢了，快帮我找回来",
+      "should_trigger": true
+    },
+    {
+      "id": 4,
+      "query": "准备发 v2.1.0，帮我根据上次 tag 之后的提交写一份 release notes，然后打 tag 推送",
+      "should_trigger": true
+    },
+    {
+      "id": 5,
+      "query": "刚才打的 v2.1.0 远端 Actions 构建失败了，按同版本号帮我清理重打",
+      "should_trigger": true
+    },
+    {
+      "id": 11,
+      "query": "给这个新接手的仓库初始化 .editorconfig、pre-commit、Makefile 和 GitHub Actions CI 基线",
+      "should_trigger": false,
+      "note": "→ repo-baseline：仓库工程基线与 CI 模板初始化归它"
+    },
+    {
+      "id": 12,
+      "query": "帮我严格评审一下这个分支上的后端架构改动和 SQL 事务边界，出分级评审报告",
+      "should_trigger": false,
+      "note": "→ arch-backend-craft：架构与后端代码评审归它"
+    },
+    {
+      "id": 13,
+      "query": "帮我按 TDD 红绿重构给订单超时模块补齐单元测试并排查测试污染",
+      "should_trigger": false,
+      "note": "→ tdd-testing：独立测试编写与污染定位归它"
+    },
+    {
+      "id": 14,
+      "query": "查一下 PingCode 当前迭代还有哪些未关闭的缺陷并同步状态",
+      "should_trigger": false,
+      "note": "→ pingcode：PingCode 项目与工作项管理归它"
+    },
+    {
+      "id": 15,
+      "query": "帮我在 Obsidian 工作台里整理本周的需求进度并生成本周工作周报",
+      "should_trigger": false,
+      "note": "→ obsidian-work：Obsidian 工作项与周报汇总归它"
+    }
+  ]
+}

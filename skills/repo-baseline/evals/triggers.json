@@ -7,7 +7,7 @@
     {"id": 4, "query": "仓库里没有 CI，加一个每次推送都跑 make check 的", "should_trigger": true},
     {"id": 5, "query": "每次进这个项目都提醒我一下基线不完整", "should_trigger": true},
     {"id": 6, "query": "帮我把这些改动提交了，顺便建个分支", "should_trigger": false,
-     "note": "→ git-dev-workflow：提交、分支与状态预检归它"},
+     "note": "→ git-workflow：提交、分支、状态预检与发版归它"},
     {"id": 7, "query": "在这个仓库里加一个导出 PDF 的函数", "should_trigger": false,
      "note": "普通业务代码实现，不需要 skill"},
     {"id": 8, "query": "把这个 bug 记下来，指派给张三", "should_trigger": false,

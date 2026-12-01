@@ -73,7 +73,7 @@ jobs:
         dir:
           - tests/cosmic-split
           - tests/email-composer
-          - tests/git-dev-workflow
+          - tests/git-workflow
           - tests/obsidian-wiki
           - tests/obsidian-work
           - tests/pingcode

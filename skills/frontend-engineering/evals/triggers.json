@@ -15,6 +15,6 @@
     {"id": 9, "query": "启动本地应用把设置页和弹窗黑盒点一遍，输出带证据的验收报告", "should_trigger": false,
      "note": "→ ui-qa-acceptance：黑盒交互验收"},
     {"id": 10, "query": "帮我把这次前端改动的提交拆成几个规范的 commit 并检查分支状态", "should_trigger": false,
-     "note": "→ git-dev-workflow：Git 提交与分支工作流"}
+     "note": "→ git-workflow：Git 提交、分支与发版工作流"}
   ]
 }

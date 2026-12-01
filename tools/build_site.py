@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""生成 Agent Skills 项目子站：项目首页 + docs 页面。
+"""生成 Agent Skills 数据驱动静态站点：精简 HTML 壳 + 单源 site-data.json。
 
 站点输出是一个自包含的静态目录，部署在 https://huangrx6.github.io/agent-skills/。
-页面链接全部使用相对路径，因此同一份产物也能用本地 HTTP 服务预览。
+所有 skill 元数据、详情正文与文档页面统一由 Markdown 源文件编译为单份 `data/site-data.json`，
+无论未来扩展到多少个 skill，输出目录永远只保留 2 个 HTML 壳（index.html + 404.html）。
 
 用法：
     python3 tools/build_site.py --out <目录>
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import json
 import posixpath
 import re
 import shutil
@@ -43,9 +45,12 @@ BLOB = f"{REPO}/blob/main"
 SITE_URL = "https://huangrx6.github.io/agent-skills/"
 SITE_NAME = "Agent Skills"
 SITE_DESC = (
-    "17 个可独立安装的 Agent skill：演示文稿、技术图、COSMIC、Obsidian、Git、PingCode、"
-    "学习路线、邮件、工程基线，以及需求规格、界面工艺、前后端研发、测试与黑盒验收。"
+    "把重复的工作方法，写成 Agent 能执行、也能验证的 skill。"
+    "覆盖内容表达、知识工作、开发流程与产品研发全链路，独立安装、即插即用。"
 )
+
+CATEGORY_ACCENTS = ("orange", "mint", "yellow", "blue")
+CATEGORY_CODES = ("CONTENT", "KNOWLEDGE", "DEV & OPS", "PRODUCT & ENG")
 
 SKILL_ROW_RE = re.compile(
     r"^\|\s*\[\*\*(?P<name>[^*]+)\*\*\]"
@@ -54,6 +59,7 @@ SKILL_ROW_RE = re.compile(
 HEADING_RE = re.compile(r"<h([1-6])>(.*?)</h\1>", re.S)
 ATTR_RE = re.compile(r'(?P<attr>href|src)=(?P<q>["\'])(?P<url>.*?)(?P=q)', re.S)
 LEFTOVER_TOKEN_RE = re.compile(r"@@[A-Z_]+@@")
+FM_RE = re.compile(r"^---\n(.*?)\n---\n", re.S)
 
 
 class SiteError(ValueError):
@@ -86,15 +92,6 @@ def slugify(text: str) -> str:
     slug = re.sub(r"[^\w\u4e00-\u9fff-]+", "-", text.strip().lower())
     slug = re.sub(r"-{2,}", "-", slug).strip("-")
     return slug or "section"
-
-
-def paths(kind: str) -> dict:
-    """相对前缀。kind: landing / docs / skills。"""
-    if kind == "landing":
-        return {"assets": "assets/", "docs": "docs/", "project": "", "home": "../"}
-    if kind == "docs":
-        return {"assets": "../assets/", "docs": "", "project": "../", "home": "../../"}
-    return {"assets": "../../assets/", "docs": "../", "project": "../../", "home": "../../../"}
 
 
 def fill(template: str, tokens: dict) -> str:
@@ -164,6 +161,39 @@ def strip_toc_details(body: str) -> str:
     )
 
 
+def read_skill_compatibility(skill_dir: Path) -> str:
+    skill_md = skill_dir / "SKILL.md"
+    if not skill_md.is_file():
+        return ""
+    match = FM_RE.match(read(skill_md))
+    if not match:
+        return ""
+    fm = match.group(1)
+    comp = re.search(r"^compatibility\s*:\s*(.+)$", fm, re.M)
+    if not comp:
+        return ""
+    val = comp.group(1).strip()
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+        return val[1:-1]
+    return val
+
+
+def count_skill_assets(skill_dir: Path) -> tuple[int, int]:
+    scripts_dir = skill_dir / "scripts"
+    refs_dir = skill_dir / "references"
+    scripts = (
+        len([p for p in scripts_dir.iterdir() if p.is_file() and not p.name.startswith(".") and p.suffix == ".py"])
+        if scripts_dir.is_dir()
+        else 0
+    )
+    refs = (
+        len([p for p in refs_dir.iterdir() if p.is_file() and not p.name.startswith(".") and p.suffix == ".md"])
+        if refs_dir.is_dir()
+        else 0
+    )
+    return scripts, refs
+
+
 def parse_skills(root_readme: str) -> list[dict]:
     categories: list[dict] = []
     current: dict | None = None
@@ -175,7 +205,15 @@ def parse_skills(root_readme: str) -> list[dict]:
         if not in_skills:
             continue
         if line.startswith("### "):
-            current = {"name": line[4:].strip(), "skills": []}
+            idx = len(categories)
+            name = line[4:].strip()
+            current = {
+                "id": slugify(name),
+                "name": name,
+                "code": CATEGORY_CODES[idx % len(CATEGORY_CODES)],
+                "accent": CATEGORY_ACCENTS[idx % len(CATEGORY_ACCENTS)],
+                "skills": [],
+            }
             categories.append(current)
             continue
         match = SKILL_ROW_RE.match(line.strip())
@@ -197,20 +235,36 @@ def load_skills() -> tuple[str, list[dict]]:
     categories = parse_skills(root_readme)
     for category in categories:
         for item in category["skills"]:
-            readme_path = ROOT / "skills" / item["name"] / "README.md"
+            skill_dir = ROOT / "skills" / item["name"]
+            readme_path = skill_dir / "README.md"
             if not readme_path.is_file():
                 raise SiteError(f"skill 缺少 README：{readme_path}")
             title, body = split_h1(read(readme_path))
             lead, body = take_blockquote(body)
             body = strip_toc_details(body)
             subtitle = title.split("·", 1)[1].strip() if "·" in title else ""
+            scripts_count, refs_count = count_skill_assets(skill_dir)
+            output_clean = strip_inline_md(item["output"])
+            outputs = [part.strip() for part in output_clean.split("·") if part.strip()]
             item.update(
                 {
                     "title": title,
                     "subtitle": subtitle,
-                    "lead": lead or item["what"],
+                    "lead": lead or strip_inline_md(item["what"]),
+                    "whatPlain": strip_inline_md(item["what"]),
+                    "outputPlain": output_clean,
+                    "outputs": outputs,
                     "body": body,
                     "category": category["name"],
+                    "categoryId": category["id"],
+                    "categoryCode": category["code"],
+                    "accent": category["accent"],
+                    "compatibility": read_skill_compatibility(skill_dir),
+                    "scriptCount": scripts_count,
+                    "refCount": refs_count,
+                    "installCli": (
+                        f"npx skills add {REPO} -a claude-code -g --skill {item['name']}"
+                    ),
                 }
             )
     return root_readme, categories
@@ -242,11 +296,14 @@ def rewrite_links(html_text: str, base_path: str, link_mode: str) -> str:
         elif link_mode == "root":
             skill_match = re.fullmatch(r"skills/([^/]+)/README\.md", resolved)
             if skill_match:
-                new = f"skills/{skill_match.group(1)}.html"
+                new = f"#/skill/{skill_match.group(1)}"
+                sep = ""
             elif resolved == "ROADMAP.md":
-                new = "roadmap.html"
+                new = "#/docs/roadmap"
+                sep = ""
             elif resolved == "README.md":
-                new = "../index.html"
+                new = "#/"
+                sep = ""
             else:
                 new = github_blob(resolved)
         else:
@@ -323,348 +380,12 @@ def extract_section(markdown: str, name: str) -> str:
     return markdown[match.start() : end].strip() + "\n"
 
 
-def header(kind: str, active: str) -> str:
-    prefix = paths(kind)
-    brand_href = f"{prefix['project']}index.html"
-    links = [
-        ("docs", f"{prefix['docs']}index.html", "文档"),
-        ("skills", f"{prefix['docs']}skills/index.html", "Skills"),
-        ("guide", f"{prefix['docs']}guide.html", "编写 Skill"),
-    ]
-    nav = []
-    for key, href, label in links:
-        current = ' aria-current="page"' if active == key else ""
-        nav.append(f'<a href="{href}"{current}>{label}</a>')
-    external = (
-        f'<a class="nav-github" href="{REPO}" target="_blank" rel="noreferrer">'
-        "GitHub"
-        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" '
-        'fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" '
-        'stroke-linejoin="round"/></svg></a>'
-    )
-    theme = (
-        '<button class="theme-toggle" type="button" data-theme-toggle '
-        'aria-label="切换白天/夜间模式" title="切换白天/夜间">'
-        '<span class="when-light">'
-        '<svg viewBox="0 0 24 24" aria-hidden="true">'
-        '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a7 7 0 1 0 10.5 10.5Z" '
-        'fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>'
-        "</svg>夜间</span>"
-        '<span class="when-dark">'
-        '<svg viewBox="0 0 24 24" aria-hidden="true">'
-        '<circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.7"/>'
-        '<path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4'
-        'M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4" '
-        'fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>'
-        "</svg>白天</span>"
-        "</button>"
-    )
-    return f"""<header class="site-header">
-  <div class="wrap header-inner">
-    <a class="brand" href="{brand_href}">
-      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="8" height="8" rx="2" fill="currentColor"/>
-        <rect x="14" y="2" width="8" height="8" rx="2" fill="currentColor"/>
-        <rect x="2" y="14" width="8" height="8" rx="2" fill="currentColor"/>
-        <rect x="14" y="14" width="8" height="8" rx="2" fill="currentColor" opacity=".45"/>
-      </svg>
-      <span>Agent Skills</span>
-    </a>
-    <div class="header-tools">
-      <nav class="site-nav" id="site-nav" aria-label="主导航">
-        {"".join(nav)}
-        {external}
-      </nav>
-      {theme}
-      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="打开导航">
-        <span></span><span></span>
-      </button>
-    </div>
-  </div>
-</header>"""
+def format_toc(toc: list[tuple[int, str, str]]) -> list[dict]:
+    return [{"level": level, "id": heading_id, "text": text} for level, heading_id, text in toc]
 
 
-def footer(kind: str, count: int) -> str:
-    prefix = paths(kind)
-    return f"""<footer class="site-footer">
-  <div class="wrap footer-inner">
-    <p>Agent Skills · {count} 个可独立安装的 skill</p>
-    <nav aria-label="页脚">
-      <a href="{prefix['docs']}index.html">文档</a>
-      <a href="{REPO}" target="_blank" rel="noreferrer">GitHub</a>
-      <a href="{prefix['home']}">huangrx6.github.io</a>
-    </nav>
-  </div>
-</footer>"""
-
-
-def sidebar(active: str, categories: list[dict], kind: str) -> str:
-    prefix = paths(kind)
-    docs_links = [
-        ("docs-index", "index.html", "文档首页"),
-        ("getting-started", "getting-started.html", "开始使用"),
-        ("skills", "skills/index.html", "Skill 目录"),
-        ("guide", "guide.html", "编写 Skill"),
-        ("maintenance", "maintenance.html", "维护与验证"),
-        ("roadmap", "roadmap.html", "路线图"),
-    ]
-    rows = [
-        '<aside class="docs-sidebar" id="docs-sidebar">',
-        '<nav aria-label="文档导航">',
-        '<p class="side-label">文档</p>',
-    ]
-    for key, href, label in docs_links:
-        current = ' class="is-active" aria-current="page"' if active == key else ""
-        rows.append(f'<a href="{prefix["docs"]}{href}"{current}>{label}</a>')
-    rows.append('<p class="side-label">Skills</p>')
-    for category in categories:
-        rows.append(f'<p class="side-cat">{esc(category["name"])}</p>')
-        for item in category["skills"]:
-            key = f"skill:{item['name']}"
-            current = ' class="is-active" aria-current="page"' if active == key else ""
-            rows.append(
-                f'<a href="{prefix["docs"]}skills/{item["name"]}.html"{current}>'
-                f"{esc(item['name'])}</a>"
-            )
-    rows.extend(["</nav>", "</aside>"])
-    return "\n".join(rows)
-
-
-def crumbs(items: list[tuple[str, str | None]]) -> str:
-    parts = ['<nav class="crumbs" aria-label="面包屑">']
-    for index, (label, href) in enumerate(items):
-        if index:
-            parts.append('<span aria-hidden="true">/</span>')
-        if href:
-            parts.append(f'<a href="{href}">{esc(label)}</a>')
-        else:
-            parts.append(f'<span aria-current="page">{esc(label)}</span>')
-    parts.append("</nav>")
-    return "".join(parts)
-
-
-def toc_html(toc: list[tuple[int, str, str]]) -> str:
-    if len(toc) < 2:
-        return ""
-    items = "".join(
-        f'<li class="toc-{level}"><a href="#{heading_id}">{esc(text)}</a></li>'
-        for level, heading_id, text in toc
-    )
-    return (
-        '<aside class="docs-toc" aria-label="本页目录">'
-        '<p class="side-label">本页目录</p>'
-        f"<ul>{items}</ul></aside>"
-    )
-
-
-def page_nav(prev: dict | None, next_page: dict | None, kind: str) -> str:
-    prefix = paths(kind)
-
-    def link(item: dict | None, direction: str, label: str) -> str:
-        if not item:
-            return '<span class="placeholder"></span>'
-        href = f"{prefix['docs']}{item['href']}"
-        cls = "page-nav-link next" if direction == "next" else "page-nav-link"
-        return (
-            f'<a class="{cls}" href="{href}"><span>{label}</span>'
-            f"<strong>{esc(item['label'])}</strong></a>"
-        )
-
-    return (
-        '<nav class="page-nav" aria-label="上一篇与下一篇">'
-        f"{link(prev, 'prev', '上一篇')}{link(next_page, 'next', '下一篇')}"
-        "</nav>"
-    )
-
-
-def layout(
-    *,
-    title: str,
-    description: str,
-    canonical: str,
-    body_class: str,
-    header_html: str,
-    body: str,
-    footer_html: str,
-    assets_prefix: str,
-) -> str:
-    template = read(TEMPLATES / "layout.html")
-    return fill(
-        template,
-        {
-            "TITLE": esc(title),
-            "DESCRIPTION": esc(description),
-            "CANONICAL": esc(canonical),
-            "BODY_CLASS": body_class,
-            "BASE": assets_prefix,
-            "HEADER": header_html,
-            "BODY": body,
-            "FOOTER": footer_html,
-        },
-    )
-
-
-def docs_page(
-    *,
-    title: str,
-    lead: str,
-    content_html: str,
-    toc: list[tuple[int, str, str]],
-    canonical: str,
-    active: str,
-    header_active: str,
-    categories: list[dict],
-    kind: str,
-    crumb_items: list[tuple[str, str | None]],
-    meta_html: str,
-    nav_html: str,
-    count: int,
-    eyebrow: str = "文档",
-) -> str:
-    toc_markup = toc_html(toc)
-    shell_class = "has-toc" if toc_markup else ""
-    docs_template = read(TEMPLATES / "docs.html")
-    body = fill(
-        docs_template,
-        {
-            "SHELL_CLASS": shell_class,
-            "SIDEBAR": sidebar(active, categories, kind),
-            "CRUMBS": crumbs(crumb_items),
-            "EYEBROW": eyebrow,
-            "PAGE_TITLE": esc(title),
-            "LEAD": f'<p class="page-lede">{esc(lead)}</p>' if lead else "",
-            "META": meta_html,
-            "CONTENT": content_html,
-            "TOC": toc_markup,
-            "PAGE_NAV": nav_html,
-        },
-    )
-    return layout(
-        title=f"{title} · {SITE_NAME}",
-        description=lead or SITE_DESC,
-        canonical=canonical,
-        body_class="docs",
-        header_html=header(kind, header_active),
-        body=body,
-        footer_html=footer(kind, count),
-        assets_prefix=paths(kind)["assets"],
-    )
-
-
-def meta_links(items: list[tuple[str, str]]) -> str:
-    parts = []
-    for label, href in items:
-        parts.append(f'<a href="{href}" target="_blank" rel="noreferrer">{label}</a>')
-    return '<div class="page-meta">' + '<span aria-hidden="true">·</span>'.join(parts) + "</div>"
-
-
-def skill_groups(
-    categories: list[dict], href_prefix: str, level: int
-) -> str:
-    tag = f"h{level}"
-    groups = []
-    for category in categories:
-        cards = "".join(
-            f"""<a class="skill-card" href="{href_prefix}{item["name"]}.html">
-  <div class="skill-card-head">
-    <span class="skill-id">{esc(item["name"] if item["subtitle"] else "")}</span>
-    <span class="skill-arrow" aria-hidden="true">→</span>
-  </div>
-  <h4>{esc(item["subtitle"] or item["name"])}</h4>
-  <p>{esc(strip_inline_md(item["what"]))}</p>
-  <span class="skill-output">{esc(strip_inline_md(item["output"]))}</span>
-</a>"""
-            for item in category["skills"]
-        )
-        groups.append(
-            f'<div class="skill-group"><div class="group-head"><{tag}>{esc(category["name"])}</{tag}>'
-            f"<span>{len(category['skills'])}</span></div>"
-            f'<div class="skill-grid">{cards}</div></div>'
-        )
-    return "\n".join(groups)
-
-
-def build_landing(categories: list[dict], count: int) -> str:
-    template = read(TEMPLATES / "home.html")
-    body = fill(
-        template,
-        {
-            "SKILL_COUNT": count,
-            "CATEGORY_COUNT": len(categories),
-            "SKILL_GROUPS": skill_groups(categories, "docs/skills/", 3),
-        },
-    )
-    return layout(
-        title="Agent Skills — 可执行、可验证的 Agent skill",
-        description=SITE_DESC,
-        canonical=SITE_URL,
-        body_class="home",
-        header_html=header("landing", ""),
-        body=body,
-        footer_html=footer("landing", count),
-        assets_prefix=paths("landing")["assets"],
-    )
-
-
-def build_docs_index(categories: list[dict], count: int) -> str:
-    cards = [
-        ("01", "开始使用", "getting-started.html", "安装到 agent 的发现目录，确认配置，然后从一条真实需求开始。"),
-        ("02", "Skill 目录", "skills/index.html", f"按场景浏览 {count} 个 skill，查看各自的输入、产物与边界。"),
-        ("03", "编写 Skill", "guide.html", "从触发描述、最小流程到验证与交付，写一个能执行的 skill。"),
-        ("04", "维护与验证", "maintenance.html", "结构检查、回归测试、锁文件与站点构建各自证明什么。"),
-        ("05", "路线图", "roadmap.html", "当前优先解决的问题与后续扩展方向。"),
-    ]
-    content = '<div class="doc-cards">' + "".join(
-        f'<a class="doc-card" href="{href}"><div class="doc-card-head"><span>{num}</span>'
-        f'<span class="arrow" aria-hidden="true">→</span></div><h2>{esc(title)}</h2>'
-        f'<p>{esc(desc)}</p></a>'
-        for num, title, href, desc in cards
-    ) + "</div>"
-    getting_started = {"href": "getting-started.html", "label": "开始使用"}
-    return docs_page(
-        title="文档",
-        lead="从安装到编写 skill，再到维护与验证。",
-        content_html=content,
-        toc=[],
-        canonical=SITE_URL + "docs/",
-        active="docs-index",
-        header_active="docs",
-        categories=categories,
-        kind="docs",
-        crumb_items=[("Agent Skills", "../index.html"), ("文档", None)],
-        meta_html=meta_links([("README.md", github_blob("README.md"))]),
-        nav_html=page_nav(None, getting_started, "docs"),
-        count=count,
-    )
-
-
-def build_skills_index(categories: list[dict], count: int) -> str:
-    content = '<div class="skill-index">' + skill_groups(categories, "", 2) + "</div>"
-    prev_page = {"href": "getting-started.html", "label": "开始使用"}
-    next_page = {"href": "guide.html", "label": "编写 Skill"}
-    return docs_page(
-        title="Skill 目录",
-        lead=f"{count} 个 skill，按使用场景分组。每个都能独立安装，也可以组合。",
-        content_html=content,
-        toc=[],
-        canonical=SITE_URL + "docs/skills/",
-        active="skills",
-        header_active="skills",
-        categories=categories,
-        kind="skills",
-        crumb_items=[
-            ("Agent Skills", "../../index.html"),
-            ("文档", "../index.html"),
-            ("Skill 目录", None),
-        ],
-        meta_html=meta_links([("README.md", github_blob("README.md"))]),
-        nav_html=page_nav(prev_page, next_page, "skills"),
-        count=count,
-    )
-
-
-def build_getting_started(root_readme: str, categories: list[dict], count: int) -> str:
-    custom = """## 第一次调用
+def build_docs_data(root_readme: str) -> list[dict]:
+    custom_invoke = """## 第一次调用
 
 在 agent 里直接描述任务，或显式点名 skill：
 
@@ -672,70 +393,26 @@ def build_getting_started(root_readme: str, categories: list[dict], count: int) 
 >
 > 使用 `$diagram-authoring` 画出带无框图标和圆角连线的网络拓扑图。
 >
+> 使用 `$git-workflow` 为本次发版撰写 release notes 并检查 tag 触发流程。
+>
 > 使用 `$product-spec` 把这条需求整理成可验收规格书。
 
 是否自动发现、如何显式调用，取决于使用的 Agent。
 """
-    markdown = (
+    gs_md = (
         extract_section(root_readme, "安装")
         + "\n"
         + extract_section(root_readme, "配置")
         + "\n"
-        + custom
+        + custom_invoke
     )
-    content, toc = render_markdown(markdown, "", "root")
-    prev_page = {"href": "index.html", "label": "文档"}
-    next_page = {"href": "skills/index.html", "label": "Skill 目录"}
-    return docs_page(
-        title="开始使用",
-        lead="安装到 agent 的发现目录，确认配置，然后从一条真实需求开始。",
-        content_html=content,
-        toc=toc,
-        canonical=SITE_URL + "docs/getting-started.html",
-        active="getting-started",
-        header_active="docs",
-        categories=categories,
-        kind="docs",
-        crumb_items=[
-            ("Agent Skills", "../index.html"),
-            ("文档", "index.html"),
-            ("开始使用", None),
-        ],
-        meta_html=meta_links([("README.md", github_blob("README.md"))]),
-        nav_html=page_nav(prev_page, next_page, "docs"),
-        count=count,
-    )
+    gs_html, gs_toc = render_markdown(gs_md, "", "root")
 
+    _, guide_body = split_h1(read(ROOT / "tools" / "skill-builder" / "GUIDE.md"))
+    guide_lead, guide_body = take_first_paragraph(guide_body)
+    guide_html, guide_toc = render_markdown(guide_body, "tools/skill-builder", "tool")
 
-def build_guide(categories: list[dict], count: int) -> str:
-    title, body = split_h1(read(ROOT / "tools" / "skill-builder" / "GUIDE.md"))
-    lead, body = take_first_paragraph(body)
-    content, toc = render_markdown(body, "tools/skill-builder", "tool")
-    prev_page = {"href": "skills/index.html", "label": "Skill 目录"}
-    next_page = {"href": "maintenance.html", "label": "维护与验证"}
-    return docs_page(
-        title="编写 Skill",
-        lead=lead or "把可复用的工作方法写成容易触发、能执行、能核验的 skill。",
-        content_html=content,
-        toc=toc,
-        canonical=SITE_URL + "docs/guide.html",
-        active="guide",
-        header_active="guide",
-        categories=categories,
-        kind="docs",
-        crumb_items=[
-            ("Agent Skills", "../index.html"),
-            ("文档", "index.html"),
-            ("编写 Skill", None),
-        ],
-        meta_html=meta_links([("GUIDE.md", github_blob("tools/skill-builder/GUIDE.md"))]),
-        nav_html=page_nav(prev_page, next_page, "docs"),
-        count=count,
-    )
-
-
-def build_maintenance(root_readme: str, categories: list[dict], count: int) -> str:
-    markdown = (
+    maint_md = (
         extract_section(root_readme, "开源借鉴与整合说明")
         + "\n"
         + extract_section(root_readme, "维护工具")
@@ -744,137 +421,138 @@ def build_maintenance(root_readme: str, categories: list[dict], count: int) -> s
         + "\n"
         + extract_section(root_readme, "仓库结构")
     )
-    content, toc = render_markdown(markdown, "", "root")
-    callout = (
-        '<div class="callout">结构检查、回归测试与产物质量是三件事。'
-        "检查通过只说明对应范围，不代表视觉、导出或外部服务已经验收；"
-        "整合自开源社区的 skill 亦在本页说明引用来源与改造边界。</div>"
-    )
-    prev_page = {"href": "guide.html", "label": "编写 Skill"}
-    next_page = {"href": "roadmap.html", "label": "路线图"}
-    return docs_page(
-        title="维护与验证",
-        lead="结构检查、回归测试、锁文件、站点构建与开源借鉴说明。",
-        content_html=callout + content,
-        toc=toc,
-        canonical=SITE_URL + "docs/maintenance.html",
-        active="maintenance",
-        header_active="docs",
-        categories=categories,
-        kind="docs",
-        crumb_items=[
-            ("Agent Skills", "../index.html"),
-            ("文档", "index.html"),
-            ("维护与验证", None),
-        ],
-        meta_html=meta_links([("README.md", github_blob("README.md"))]),
-        nav_html=page_nav(prev_page, next_page, "docs"),
-        count=count,
+    maint_html, maint_toc = render_markdown(maint_md, "", "root")
+    maint_callout = (
+        '<div class="nb-callout"><strong>// QUALITY BOUNDARY</strong>'
+        "<p>结构检查、回归测试与产物质量是三件事。检查通过只说明对应范围，"
+        "不代表视觉、导出或外部服务已经验收；整合自开源社区的 skill 亦在本页说明引用来源与改造边界。</p></div>"
     )
 
+    _, roadmap_body = split_h1(read(ROOT / "ROADMAP.md"))
+    roadmap_lead, roadmap_body = take_first_paragraph(roadmap_body)
+    roadmap_html, roadmap_toc = render_markdown(roadmap_body, "", "tool")
 
-def build_roadmap(categories: list[dict], count: int) -> str:
-    title, body = split_h1(read(ROOT / "ROADMAP.md"))
-    lead, body = take_first_paragraph(body)
-    content, toc = render_markdown(body, "", "tool")
-    prev_page = {"href": "maintenance.html", "label": "维护与验证"}
-    return docs_page(
-        title="路线图",
-        lead=lead or "当前优先解决的问题与后续扩展方向。",
-        content_html=content,
-        toc=toc,
-        canonical=SITE_URL + "docs/roadmap.html",
-        active="roadmap",
-        header_active="docs",
-        categories=categories,
-        kind="docs",
-        crumb_items=[
-            ("Agent Skills", "../index.html"),
-            ("文档", "index.html"),
-            ("路线图", None),
-        ],
-        meta_html=meta_links([("ROADMAP.md", github_blob("ROADMAP.md"))]),
-        nav_html=page_nav(prev_page, None, "docs"),
-        count=count,
-    )
+    return [
+        {
+            "slug": "getting-started",
+            "num": "01",
+            "title": "开始使用",
+            "eyebrow": "GETTING STARTED",
+            "accent": "yellow",
+            "lead": "安装到 agent 的发现目录，确认配置，然后从一条真实需求开始。",
+            "sourceLabel": "README.md",
+            "sourceUrl": github_blob("README.md"),
+            "toc": format_toc(gs_toc),
+            "html": gs_html,
+        },
+        {
+            "slug": "guide",
+            "num": "02",
+            "title": "编写 Skill",
+            "eyebrow": "SKILL AUTHORING GUIDE",
+            "accent": "orange",
+            "lead": guide_lead or "把可复用的工作方法写成容易触发、能执行、能核验的 skill。",
+            "sourceLabel": "GUIDE.md",
+            "sourceUrl": github_blob("tools/skill-builder/GUIDE.md"),
+            "toc": format_toc(guide_toc),
+            "html": guide_html,
+        },
+        {
+            "slug": "maintenance",
+            "num": "03",
+            "title": "维护与验证",
+            "eyebrow": "MAINTENANCE & GATE",
+            "accent": "mint",
+            "lead": "结构检查、回归测试、锁文件、站点构建与开源借鉴说明。",
+            "sourceLabel": "README.md",
+            "sourceUrl": github_blob("README.md"),
+            "toc": format_toc(maint_toc),
+            "html": maint_callout + maint_html,
+        },
+        {
+            "slug": "roadmap",
+            "num": "04",
+            "title": "路线图",
+            "eyebrow": "ROADMAP",
+            "accent": "blue",
+            "lead": roadmap_lead or "当前优先解决的问题与后续扩展方向。",
+            "sourceLabel": "ROADMAP.md",
+            "sourceUrl": github_blob("ROADMAP.md"),
+            "toc": format_toc(roadmap_toc),
+            "html": roadmap_html,
+        },
+    ]
 
 
-def build_skill_pages(categories: list[dict], count: int) -> dict[str, str]:
-    flat: list[dict] = []
+def build_site_data(root_readme: str, categories: list[dict]) -> dict:
+    cat_summaries: list[dict] = []
+    skills_list: list[dict] = []
+    order = 0
     for category in categories:
+        cat_summaries.append(
+            {
+                "id": category["id"],
+                "name": category["name"],
+                "code": category["code"],
+                "accent": category["accent"],
+                "count": len(category["skills"]),
+            }
+        )
         for item in category["skills"]:
-            flat.append(item)
-    pages: dict[str, str] = {}
-    for index, item in enumerate(flat):
-        content, toc = render_markdown(
-            item["body"], f"skills/{item['name']}", "skill"
-        )
-        prev_item = flat[index - 1] if index > 0 else None
-        next_item = flat[index + 1] if index + 1 < len(flat) else None
-        prev_page = (
-            {"href": f"skills/{prev_item['name']}.html", "label": prev_item["subtitle"] or prev_item["name"]}
-            if prev_item
-            else {"href": "skills/index.html", "label": "Skill 目录"}
-        )
-        next_page = (
-            {"href": f"skills/{next_item['name']}.html", "label": next_item["subtitle"] or next_item["name"]}
-            if next_item
-            else {"href": "guide.html", "label": "编写 Skill"}
-        )
-        meta = meta_links(
-            [
-                ("SKILL.md", github_blob(f"skills/{item['name']}/SKILL.md")),
-                ("README.md", github_blob(f"skills/{item['name']}/README.md")),
-            ]
-        )
-        pages[f"docs/skills/{item['name']}.html"] = docs_page(
-            title=item["title"],
-            lead=item["lead"],
-            content_html=content,
-            toc=toc,
-            canonical=SITE_URL + f"docs/skills/{item['name']}.html",
-            active=f"skill:{item['name']}",
-            header_active="skills",
-            categories=categories,
-            kind="skills",
-            crumb_items=[
-                ("Agent Skills", "../../index.html"),
-                ("文档", "../index.html"),
-                ("Skill 目录", "../skills/index.html"),
-                (item["name"], None),
-            ],
-            meta_html=meta,
-            nav_html=page_nav(prev_page, next_page, "skills"),
-            count=count,
-            eyebrow=item["category"],
-        )
-    return pages
+            order += 1
+            rendered_html, toc = render_markdown(
+                item["body"], f"skills/{item['name']}", "skill"
+            )
+            skills_list.append(
+                {
+                    "index": order,
+                    "name": item["name"],
+                    "title": item["title"],
+                    "subtitle": item["subtitle"],
+                    "category": item["category"],
+                    "categoryId": item["categoryId"],
+                    "categoryCode": item["categoryCode"],
+                    "accent": item["accent"],
+                    "what": item["whatPlain"],
+                    "output": item["outputPlain"],
+                    "outputs": item["outputs"],
+                    "lead": item["lead"],
+                    "compatibility": item["compatibility"],
+                    "scriptCount": item["scriptCount"],
+                    "refCount": item["refCount"],
+                    "installCli": item["installCli"],
+                    "githubSkill": github_blob(f"skills/{item['name']}/SKILL.md"),
+                    "githubReadme": github_blob(f"skills/{item['name']}/README.md"),
+                    "toc": format_toc(toc),
+                    "html": rendered_html,
+                }
+            )
+    docs_list = build_docs_data(root_readme)
+    return {
+        "meta": {
+            "siteName": SITE_NAME,
+            "siteDesc": SITE_DESC,
+            "siteUrl": SITE_URL,
+            "repoUrl": REPO,
+            "homeUrl": "../",
+            "skillCount": len(skills_list),
+            "categoryCount": len(cat_summaries),
+            "docCount": len(docs_list),
+            "pythonReq": "Python 3.10+",
+            "license": "MIT",
+        },
+        "categories": cat_summaries,
+        "skills": skills_list,
+        "docs": docs_list,
+    }
 
 
-def build_404(categories: list[dict], count: int) -> str:
-    body = """<main id="main" class="not-found">
-  <p class="eyebrow">404</p>
-  <h1>这个地址没有页面。</h1>
-  <p>可能是链接过期，或文档还在整理。</p>
-  <div class="hero-actions">
-    <a class="btn btn-primary" href="./">回到 Agent Skills</a>
-    <a class="btn btn-ghost" href="docs/">查看文档</a>
-  </div>
-</main>"""
-    return layout(
-        title=f"页面不存在 · {SITE_NAME}",
-        description="这个地址没有对应的页面。",
-        canonical=SITE_URL + "404.html",
-        body_class="home",
-        header_html=header("landing", ""),
-        body=body,
-        footer_html=footer("landing", count),
-        assets_prefix=paths("landing")["assets"],
-    )
+def render_shell(template_name: str, tokens: dict) -> str:
+    return fill(read(TEMPLATES / template_name), tokens)
 
 
 def clean_output(out: Path) -> None:
-    for name in ("assets", "docs"):
+    for name in ("assets", "data", "docs"):
         shutil.rmtree(out / name, ignore_errors=True)
     for name in ("index.html", "404.html", ".nojekyll"):
         (out / name).unlink(missing_ok=True)
@@ -882,13 +560,12 @@ def clean_output(out: Path) -> None:
 
 def copy_assets(out: Path) -> None:
     target = out / "assets"
-    target.mkdir(parents=True, exist_ok=True)
-    for source in ASSETS.iterdir():
-        if source.is_file():
-            shutil.copy2(source, target / source.name)
+    if target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(ASSETS, target)
 
 
-def write_page(out: Path, relative: str, content: str) -> None:
+def write_file_text(out: Path, relative: str, content: str) -> None:
     path = out / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
@@ -899,23 +576,43 @@ def check_output(out: Path, categories: list[dict]) -> list[str]:
     expected = [
         "index.html",
         "404.html",
-        "docs/index.html",
-        "docs/getting-started.html",
-        "docs/skills/index.html",
-        "docs/guide.html",
-        "docs/maintenance.html",
-        "docs/roadmap.html",
+        "data/site-data.json",
         "assets/site.css",
         "assets/site.js",
         "assets/favicon.svg",
+        "assets/img/hero-workbench.webp",
+        "assets/img/badge-verified.webp",
+        "assets/img/badge-modular.webp",
+        "assets/img/badge-terminal.webp",
         ".nojekyll",
     ]
-    for category in categories:
-        for item in category["skills"]:
-            expected.append(f"docs/skills/{item['name']}.html")
     for relative in expected:
         if not (out / relative).is_file():
             problems.append(f"缺少文件：{relative}")
+
+    data_file = out / "data" / "site-data.json"
+    if data_file.is_file():
+        try:
+            payload = json.loads(data_file.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            problems.append(f"data/site-data.json 解析失败：{exc}")
+        else:
+            expected_skills = [
+                item["name"] for cat in categories for item in cat["skills"]
+            ]
+            actual_skills = [item["name"] for item in payload.get("skills", [])]
+            if actual_skills != expected_skills:
+                problems.append(
+                    f"site-data.json 中的 skills 与 README 不一致："
+                    f"{len(actual_skills)} vs {len(expected_skills)}"
+                )
+            for item in payload.get("skills", []):
+                if not item.get("html"):
+                    problems.append(f"skill 缺少渲染正文：{item.get('name')}")
+            doc_slugs = {doc["slug"] for doc in payload.get("docs", [])}
+            for req_slug in ("getting-started", "guide", "maintenance", "roadmap"):
+                if req_slug not in doc_slugs:
+                    problems.append(f"site-data.json 缺少文档：{req_slug}")
 
     root = out.resolve()
     for path in out.rglob("*.html"):
@@ -946,35 +643,41 @@ def check_output(out: Path, categories: list[dict]) -> list[str]:
 
 def build(out: Path) -> int:
     root_readme, categories = load_skills()
-    count = sum(len(category["skills"]) for category in categories)
+    site_data = build_site_data(root_readme, categories)
+    skill_count = site_data["meta"]["skillCount"]
+    category_count = site_data["meta"]["categoryCount"]
+
     out.mkdir(parents=True, exist_ok=True)
     clean_output(out)
 
-    pages = {
-        "index.html": build_landing(categories, count),
-        "404.html": build_404(categories, count),
-        "docs/index.html": build_docs_index(categories, count),
-        "docs/getting-started.html": build_getting_started(root_readme, categories, count),
-        "docs/skills/index.html": build_skills_index(categories, count),
-        "docs/guide.html": build_guide(categories, count),
-        "docs/maintenance.html": build_maintenance(root_readme, categories, count),
-        "docs/roadmap.html": build_roadmap(categories, count),
+    tokens = {
+        "SITE_NAME": esc(SITE_NAME),
+        "SITE_DESC": esc(SITE_DESC),
+        "SITE_URL": esc(SITE_URL),
+        "REPO_URL": esc(REPO),
+        "SKILL_COUNT": str(skill_count),
+        "CATEGORY_COUNT": str(category_count),
     }
-    pages.update(build_skill_pages(categories, count))
-    for relative, content in pages.items():
-        write_page(out, relative, content)
+    write_file_text(out, "index.html", render_shell("index.html", tokens))
+    write_file_text(out, "404.html", render_shell("404.html", tokens))
+    write_file_text(
+        out,
+        "data/site-data.json",
+        json.dumps(site_data, ensure_ascii=False, separators=(",", ":")),
+    )
     copy_assets(out)
     (out / ".nojekyll").write_text("", encoding="utf-8")
-    return len(pages)
+    return 2
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="build_site.py", description="生成 Agent Skills 项目子站（首页 + docs）"
+        prog="build_site.py",
+        description="生成 Agent Skills 数据驱动项目子站（2 个 HTML 壳 + site-data.json）",
     )
     parser.add_argument("--out", default="_site", help="输出目录（默认 ./_site）")
     parser.add_argument(
-        "--check", action="store_true", help="生成后检查内部链接、必备文件与模板残留"
+        "--check", action="store_true", help="生成后检查数据完整性、内部链接与模板残留"
     )
     args = parser.parse_args(argv)
 
@@ -986,14 +689,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
 
-    print(f"已生成 {pages} 个页面：{out}")
+    print(f"已生成 {pages} 个 HTML 壳 + data/site-data.json：{out}")
     if problems:
         print(f"检查发现 {len(problems)} 个问题：", file=sys.stderr)
         for problem in problems:
             print(f"  - {problem}", file=sys.stderr)
         return 1
     if args.check:
-        print("链接、必备文件与模板残留检查通过")
+        print("数据、链接、必备文件与模板残留检查通过")
     return 0
 
 

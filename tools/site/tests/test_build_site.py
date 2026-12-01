@@ -1,12 +1,13 @@
-"""站点生成器：内容解析、链接改写与整站构建。
+"""站点生成器：数据导出、链接改写与数据驱动静态站点构建。
 
-这些测试守的是「页面能不能从现有文档稳定生成」；视觉呈现仍需浏览器截图人工检查。
+这些测试守的是「Markdown 单源能否稳定生成 2 个 HTML 壳 + data/site-data.json」；
+视觉呈现仍需浏览器实测验收。
 """
 
 from __future__ import annotations
 
 import importlib.util
-import re
+import json
 import sys
 import tempfile
 import unittest
@@ -25,7 +26,7 @@ spec.loader.exec_module(site)
 
 
 class TestContentParsing(unittest.TestCase):
-    def test_root_readme_yields_three_categories_and_all_skills(self):
+    def test_root_readme_yields_all_categories_and_skills(self):
         _, categories = site.load_skills()
         self.assertEqual(
             ["内容与表达", "知识与工作", "开发与学习", "产品、设计与研发"],
@@ -34,6 +35,7 @@ class TestContentParsing(unittest.TestCase):
         names = [item["name"] for category in categories for item in category["skills"]]
         self.assertEqual(17, len(names))
         self.assertEqual(len(names), len(set(names)))
+        self.assertIn("git-workflow", names)
         self.assertIn("email-composer", names)
         self.assertIn("product-spec", names)
         self.assertIn("ui-qa-acceptance", names)
@@ -46,6 +48,7 @@ class TestContentParsing(unittest.TestCase):
         self.assertEqual("演示文稿制作", deck["subtitle"])
         self.assertTrue(deck["lead"])
         self.assertTrue(deck["body"])
+        self.assertTrue(deck["installCli"].endswith("--skill deck-authoring"))
 
     def test_markdown_alerts_are_localized(self):
         text = "> [!NOTE]\n> 安装不等于依赖。\n"
@@ -83,16 +86,16 @@ class TestMarkdownRendering(unittest.TestCase):
         self.assertIn('href="#x"', html)
         self.assertIn('href="https://example.com"', html)
 
-    def test_root_links_map_to_site_pages(self):
+    def test_root_links_map_to_spa_hash_routes(self):
         html, _ = site.render_markdown(
             "[deck](skills/deck-authoring/README.md) [roadmap](ROADMAP.md) "
             "[readme](README.md) [tool](tools/install_skills.py)\n",
             "",
             "root",
         )
-        self.assertIn('href="skills/deck-authoring.html"', html)
-        self.assertIn('href="roadmap.html"', html)
-        self.assertIn('href="../index.html"', html)
+        self.assertIn('href="#/skill/deck-authoring"', html)
+        self.assertIn('href="#/docs/roadmap"', html)
+        self.assertIn('href="#/"', html)
         self.assertIn(
             'href="https://github.com/huangrx6/agent-skills/blob/main/tools/install_skills.py"',
             html,
@@ -110,56 +113,49 @@ class TestBuild(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def test_builds_expected_pages(self):
-        self.assertEqual(25, self.pages)
+    def test_builds_minimal_shells_and_single_data_file(self):
+        self.assertEqual(2, self.pages)
+        self.assertEqual(2, len(list(self.out.rglob("*.html"))))
         for relative in (
             "index.html",
             "404.html",
-            "docs/index.html",
-            "docs/getting-started.html",
-            "docs/skills/index.html",
-            "docs/guide.html",
-            "docs/maintenance.html",
-            "docs/roadmap.html",
-            "docs/skills/deck-authoring.html",
+            "data/site-data.json",
             "assets/site.css",
             "assets/site.js",
             "assets/favicon.svg",
+            "assets/img/hero-workbench.webp",
+            "assets/img/badge-verified.webp",
+            "assets/img/badge-modular.webp",
+            "assets/img/badge-terminal.webp",
             ".nojekyll",
         ):
             self.assertTrue((self.out / relative).is_file(), relative)
+
+    def test_site_data_contains_all_skills_and_docs(self):
+        payload = json.loads((self.out / "data/site-data.json").read_text(encoding="utf-8"))
+        self.assertEqual(17, payload["meta"]["skillCount"])
+        self.assertEqual(4, payload["meta"]["categoryCount"])
+        self.assertEqual(17, len(payload["skills"]))
+        self.assertEqual(
+            ["getting-started", "guide", "maintenance", "roadmap"],
+            [d["slug"] for d in payload["docs"]],
+        )
+        deck = next(s for s in payload["skills"] if s["name"] == "deck-authoring")
+        self.assertNotIn("<summary><strong>目录</strong></summary>", deck["html"])
+        git_wf = next(s for s in payload["skills"] if s["name"] == "git-workflow")
+        self.assertGreaterEqual(git_wf["scriptCount"], 7)
+        self.assertGreaterEqual(git_wf["refCount"], 6)
 
     def test_no_template_tokens_and_no_broken_links(self):
         self.assertEqual([], site.check_output(self.out, site.load_skills()[1]))
         for path in self.out.rglob("*.html"):
             self.assertNotIn("@@", path.read_text(encoding="utf-8"))
 
-    def test_skill_page_has_one_h1_and_no_manual_toc(self):
-        html = (self.out / "docs/skills/deck-authoring.html").read_text(encoding="utf-8")
-        self.assertEqual(1, len(re.findall(r"<h1\b", html)))
-        self.assertNotIn("<summary><strong>目录</strong></summary>", html)
-
-    def test_dark_default_and_theme_toggle(self):
-        home = (self.out / "index.html").read_text(encoding="utf-8")
-        docs = (self.out / "docs/index.html").read_text(encoding="utf-8")
-        for page in (home, docs):
-            self.assertIn('<html lang="zh-CN" data-theme="dark">', page)
-            self.assertIn('content="#0f1012"', page)
-            self.assertIn("let theme = 'dark';", page)
-            self.assertIn("data-theme-toggle", page)
-            self.assertIn("agent-skills-theme", page)
-            self.assertNotIn("prefers-color-scheme", page)
-        css = (self.out / "assets/site.css").read_text(encoding="utf-8")
-        self.assertIn('html[data-theme="dark"]', css)
-        self.assertNotIn("@media (prefers-color-scheme: dark)", css)
-        js = (self.out / "assets/site.js").read_text(encoding="utf-8")
-        self.assertIn("data-theme-toggle", js)
-        self.assertIn("agent-skills-theme", js)
-
-    def test_header_and_docs_share_content_width(self):
-        css = (self.out / "assets/site.css").read_text(encoding="utf-8")
-        self.assertIn("--container: 1180px;", css)
-        self.assertEqual(2, css.count("width: min(var(--container), calc(100% - 48px));"))
+    def test_404_supports_legacy_html_redirect(self):
+        page = (self.out / "404.html").read_text(encoding="utf-8")
+        self.assertIn("ERROR_404.EXE", page)
+        self.assertIn("#/skill/", page)
+        self.assertIn("#/docs/", page)
 
     def test_link_checker_reports_missing_target(self):
         with tempfile.TemporaryDirectory() as tmp:

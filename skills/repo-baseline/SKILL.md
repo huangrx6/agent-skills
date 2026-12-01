@@ -5,7 +5,7 @@ description: >-
   Makefile（setup/lint/test/fmt/check）、AGENTS.md 与 CLAUDE.md、ruff 配置、GitHub Actions 与 dependabot；
   也用于巡检 make check、会话启动时提醒基线不完整。中文：初始化工程基线、统一格式化和 lint、
   补 pre-commit、补 Makefile、补 AGENTS.md、补 CI、检查工程规范。
-  Do NOT use for: 提交、分支、worktree 与误操作恢复（→ git-dev-workflow）、新项目脚手架与技术选型、
+  Do NOT use for: 提交、分支、worktree、误操作恢复与版本发布（→ git-workflow）、新项目脚手架与技术选型、
   业务代码实现、PingCode 工作项。
   Not for commits/branches/worktrees, project scaffolding, feature code, or work-item tracking.
 compatibility: Requires Python 3.10+ and git; pre-commit / uv / pnpm are optional, --autoupdate needs network.

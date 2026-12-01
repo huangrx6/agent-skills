@@ -8,7 +8,7 @@ description: >-
   中文：系统架构设计、模块边界与数据归属、Python/Java/Node 后端与主进程接口实现、数据库迁移与事务回滚、安全防线、四阶段故障排查与调用链溯源、纵深防御、代码评审。
   Do NOT use for: React UI component or CSS styling (→ frontend-engineering / ui-design-craft),
   product scope/AC discovery alone (→ product-spec), standalone test suites (→ tdd-testing),
-  or local Git ops (→ git-dev-workflow).
+  or Git workflow / releases (→ git-workflow).
   不适用于前端组件与样式、纯产品需求梳理、独立测试编写、本地 Git 操作。
 compatibility: Requires target project runtime (Python, Java/JVM, Node.js, or database tools) when implementing or verifying backend changes.
 ---

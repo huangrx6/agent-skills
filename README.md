@@ -20,8 +20,7 @@
 
 项目主页与文档：<https://huangrx6.github.io/agent-skills/>。
 
-站点由本仓库的 README、skill README、GUIDE 与 ROADMAP 生成，默认黑夜主题，
-右上角可切换白天/黑夜。生成结果在 `docs/`，改完文档后重新生成并提交：
+站点采用**数据驱动架构**，由本仓库的 README、skill README、GUIDE 与 ROADMAP 统一编译为 `2 个 HTML 壳 + 1 份 data/site-data.json`（无论新增多少 skill 都不再膨胀 HTML 文件数），支持实时检索、分类卡带筛选、一键复制单装 CLI 与档案式阅读。生成结果在 `docs/`，改完文档后重新生成并提交：
 
 ```sh
 python3 tools/build_site.py --out docs --check
@@ -55,7 +54,7 @@ Settings → Pages 把 Source 设为 GitHub Actions；不要手改 `docs/` 下�
 
 | Skill | 做什么 | 产出 |
 | --- | --- | --- |
-| [**git-dev-workflow**](skills/git-dev-workflow/README.md) | 本地 Git 状态、破坏性操作预检、提交与 worktree | 状态快照 · 风险结论 · 操作建议 |
+| [**git-workflow**](skills/git-workflow/README.md) | Git 全生命周期：状态探查、破坏性预检、提交、worktree 与收尾、恢复及版本发布 | 状态快照 · 风险结论 · 发布说明 · 操作建议 |
 | [**repo-baseline**](skills/repo-baseline/README.md) | 检测并补齐仓库工程基线，只补缺失项 | 基线文件 · 检测报告 · 巡检结论 |
 | [**learning-scout**](skills/learning-scout/README.md) | 把学习需求研究成一组独立笔记与离线入口页 | 笔记 · HTML 入口 · 打印版 · PDF |
 
@@ -188,7 +187,7 @@ agent-skills/
 
 本仓库的原创文档、工作流编排与自研脚本采用 [MIT License](LICENSE)。其中 `产品、设计与研发` 分组的 6 个工程流 skill 并非凭空撰写，而是在参考多个优秀开源 Agent Skill 项目的核心方法论后，进行了**交叉整合、去冗余合并、跨技术栈泛化与工具脚本重写**。各上游项目均按其原始开源许可在此及对应 skill 文档中公开致谢，且不将上游规则条目、内部指标或原始文件直接等同于本仓库状态。
 
-> 注：[`deck-authoring`](skills/deck-authoring/README.md#维护与借鉴) 的自由排版路线与开源生态取舍已在 [`skills/deck-authoring/references/layout-technology.md`](skills/deck-authoring/references/layout-technology.md) 单独记录；[`diagram-authoring`](skills/diagram-authoring/README.md) 使用标准 `.excalidrawlib` 素材格式并支持按需选用外部图标库，其来源约束与使用说明详见该 skill 文档。
+> 注：[`deck-authoring`](skills/deck-authoring/README.md#维护与借鉴) 的自由排版路线与开源生态取舍已在 [`skills/deck-authoring/references/layout-technology.md`](skills/deck-authoring/references/layout-technology.md) 单独记录；[`diagram-authoring`](skills/diagram-authoring/README.md) 使用标准 `.excalidrawlib` 素材格式并支持按需选用外部图标库，其来源约束与使用说明详见该 skill 文档；[`git-workflow`](skills/git-workflow/README.md#开源借鉴与致谢) 的 Python 预检引擎与发版红线为原创实现，并融合了 `obra/superpowers`、`affaan-m/everything-claude-code`、`mui/mui-public` 等仓库的工作流与防线实践，详见其 README。
 
 ### 上游参考项目与许可
 

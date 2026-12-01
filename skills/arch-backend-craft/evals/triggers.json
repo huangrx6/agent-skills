@@ -15,6 +15,6 @@
     {"id": 9, "query": "给这个仓库补齐 Makefile、pre-commit 和 GitHub Actions 基线", "should_trigger": false,
      "note": "→ repo-baseline：仓库工程基线初始化"},
     {"id": 10, "query": "把当前分支的改动整理提交，并清理掉已经合并的旧 worktree", "should_trigger": false,
-     "note": "→ git-dev-workflow：Git 提交与 worktree 工作流"}
+     "note": "→ git-workflow：Git 提交、worktree 与发版工作流"}
   ]
 }

@@ -1,7 +1,7 @@
 {
   "skills": {
     "arch-backend-craft": {
-      "computedHash": "c73bec986f0f7b49f4a061423f9fe5736c8a2f665db700e7ea59baa01cd234d6",
+      "computedHash": "1fba9177ee1cfa39f4f23b0015d790d2a063f60add6852d8390b8897a2c79bd6",
       "skillPath": "skills/arch-backend-craft/SKILL.md",
       "source": "huangrx6/agent-skills",
       "sourceType": "github"
@@ -36,9 +36,9 @@
       "source": "huangrx6/agent-skills",
       "sourceType": "github"
     },
-    "git-dev-workflow": {
-      "computedHash": "ac70b39b0a49c08e2629919c315822ae0911bc9e351ae653a71b2db9ffb53144",
-      "skillPath": "skills/git-dev-workflow/SKILL.md",
+    "git-workflow": {
+      "computedHash": "15ae4df4153a23dbe4a254054302949d1ddce38f0ac85fae7543dfc5e458eca8",
+      "skillPath": "skills/git-workflow/SKILL.md",
       "source": "huangrx6/agent-skills",
       "sourceType": "github"
     },
@@ -79,7 +79,7 @@
       "sourceType": "github"
     },
     "repo-baseline": {
-      "computedHash": "25f369287e6563e02aa15959cdd7df92af9502f6a102c3883546698366071df0",
+      "computedHash": "0b926b53db0438067b9f7a34f833ad394a847b4ef3bd640022f42682f3ac7dac",
       "skillPath": "skills/repo-baseline/SKILL.md",
       "source": "huangrx6/agent-skills",
       "sourceType": "github"

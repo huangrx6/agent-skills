@@ -33,7 +33,7 @@ Agent 的核心铁律、任务分流表与交付门禁见 [SKILL.md](SKILL.md)�
 
 ## 边界
 
-- 覆盖 Python、Java、Node.js/TypeScript 等通用后端架构、持久化、安全与评审；前端 React 组件与 CSS 归 `frontend-engineering` / `ui-design-craft`，产品需求澄清归 `product-spec`，独立测试套件编写归 `tdd-testing`，Git 分支提交归 `git-dev-workflow`。
+- 覆盖 Python、Java、Node.js/TypeScript 等通用后端架构、持久化、安全与评审；前端 React 组件与 CSS 归 `frontend-engineering` / `ui-design-craft`，产品需求澄清归 `product-spec`，独立测试套件编写归 `tdd-testing`，Git 工作流与发版归 `git-workflow`。
 - 评审模式默认 100% 只读，不改动工作树、暂存区或分支指针。
 
 ## 来源与整合说明

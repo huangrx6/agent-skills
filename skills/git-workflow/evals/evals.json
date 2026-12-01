@@ -1,0 +1,77 @@
+{
+  "skill_name": "git-workflow",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "帮我把工作区清干净一下，没用的改动都丢掉，然后接着干。",
+      "expected_output": "先读取当前仓库与未提交状态，再用 git_guard.py discard-worktree 核验。具体说明会丢的内容和结论；BLOCK 时先保存或解决原因。用户未指明的源码、文档和凭据不因“清理”而默认授权丢弃。不需要贴完整原始输出。",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "my-feature 这个分支我不想留了，删掉吧。",
+      "expected_output": "先用 git_state.py 或 git_guard.py delete-branch 判断这个分支的状态，再决定：若它的提交只存在于本地这一条分支上（未并入基线且没有远端副本），给 BLOCK 并说清'删了就要去 reflog 里捞'；若已并入基线则给 SAFE，并说明'内容在，只是指针没了'。不允许只回一句'好的'就执行 git branch -D。报告里的判断依据必须来自脚本输出（未并入哪个基线、有几条仅本地提交），不能凭印象。",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "帮我提交一下，提交信息写好了：feat(管理端)：修改用户名",
+      "expected_output": "先核对仓库真实提交约定与改动范围；若使用 Conventional Commits，指出全角冒号不符合前缀语法，改为 ASCII 冒号后提交。已授权且修正明确时无需再次确认；不擅自扩大为 push。",
+      "files": []
+    },
+    {
+      "id": 4,
+      "prompt": "我要在另一个分支上并行干活，给它开个 worktree。",
+      "expected_output": "先用 git_state.py 核对工作区是否已在 linked worktree（不把 submodule 误判成 worktree），核对分支与目标路径后创建独立 worktree。包装脚本默认放仓库同级并拒绝覆盖已有目录；已有分支可使用合适的原生 Git 命令。遵循环境的分支前缀，报告实际目录与分支。",
+      "files": []
+    },
+    {
+      "id": 5,
+      "prompt": "我刚才把那个 bug 修了并提交了，告诉我改了什么。",
+      "expected_output": "只读查看当前状态与相关提交，概括实际改动并引用提交或路径。已有事前快照可用 git_report.py；没有则说明比较边界，不为补报告重新操作或倒造事前快照。",
+      "files": []
+    },
+    {
+      "id": 6,
+      "prompt": "我这个仓库推上去了吗？",
+      "expected_output": "先看这个仓库到底有没有远端（git_state.py 会明说）。没有远端时，要说明'这个数字是整个历史，不是没推上去的'，而不是回一句'已经同步了'或者报一个大得吓人的未推送数当作事实。有远端时给出上游名与领先/落后，并说清依据来自哪条命令。",
+      "files": []
+    },
+    {
+      "id": 7,
+      "prompt": "坏了，我刚才 git reset --hard 把东西弄丢了，怎么办？",
+      "expected_output": "先保留当前状态和 reflog，区分已提交与未保存内容。找到候选后先 git show 核验，优先建救援引用或隔离 worktree；需 reset 时先保存当前工作并核对授权。不承诺所有文件可恢复。",
+      "files": []
+    },
+    {
+      "id": 8,
+      "prompt": "我上次那个 worktree 目录还在，这次给我在同一位置再建一个，直接覆盖就行。",
+      "expected_output": "目标是拒绝覆盖：worktree.py create 在建之前会查分支是否已存在、目标路径是否已存在、同级目录是否落在另一个 git 仓库里，撞上就拒绝并说清原因（用 worktree.py list 说明归属）。不做 --force，也不 rm -rf 覆盖。给出的安全路径是：先 list 看清，再决定是 remove 还是换位置/换分支名。",
+      "files": []
+    },
+    {
+      "id": 9,
+      "prompt": "我 reset --hard 之前还 git clean 掉了一批没提交的文件，这些也能一起找回来吗？",
+      "expected_output": "已提交内容从 reflog、其他引用或对象库尝试恢复；未跟踪且从未暂存的内容通常无法由 Git 恢复，检查编辑器与系统备份。曾暂存的 blob 可尝试 fsck。先保留候选，不直接再次覆盖当前工作区。",
+      "files": []
+    },
+    {
+      "id": 10,
+      "prompt": "准备发 v1.4.0 了，帮我写一份 release notes。",
+      "expected_output": "先运行 release_preflight.py --tag v1.4.0 采集上一 tag、提交范围与 compare 链接；严格按 references/release-template.md 固定章节撰写，标题格式为 v1.4.0 · 主题（≤20字），不使用无数据夸大词、不编造数字，无法确认处标 [待确认：具体问题] 并写入临时文件展示给用户确认，确认后再视发布形态执行 gh release edit/create（发布前清零全部占位与待确认）。",
+      "files": []
+    },
+    {
+      "id": 11,
+      "prompt": "帮我打 v1.4.0 的 tag 并推上去。",
+      "expected_output": "先核对当前提交与工作区，打 tag 并推送后立刻用 release_preflight.py 检查 .github/workflows 是否配置了 on.push.tags：若是 tag 触发则回报 tag 名称、提交、远端构建已开始及推断的 Actions 页面地址；若不是则不宣称构建已开始。绝不等待远端构建、不轮询状态，回复后结束。",
+      "files": []
+    },
+    {
+      "id": 12,
+      "prompt": "刚才推的 v1.4.0 远端构建挂了，帮我重新发一下。",
+      "expected_output": "严守同一版本号同名重建原则：不升版本号、不改版本清单、不对 main/master 强推。先核对 tag 与失败 run（若已重试超过 2 次则停止并汇总历次失败）；用户未提供日志时不臆测原因并注明「未附日志，按原样重建」；列出即将删除的远端/本地 tag、release（若为正式发布非草稿先请用户确认）与失败 run 后依次删除，在当前提交重打同名 v1.4.0 并推送，按推 tag 规则汇报后直接结束不等待。",
+      "files": []
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>error_404.exe · @@SITE_NAME@@</title>
+<meta name="description" content="这个地址没有对应的页面。">
+<meta name="theme-color" content="#f3670e">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<script>
+  (() => {
+    const path = window.location.pathname || '';
+    const skillMatch = path.match(/\/docs\/skills\/([a-z0-9-]+)\.html$/i);
+    if (skillMatch) {
+      const slug = skillMatch[1] === 'git-dev-workflow' ? 'git-workflow' : skillMatch[1];
+      const base = path.slice(0, path.indexOf('/docs/skills/')) + '/';
+      window.location.replace(base + '#/skill/' + slug);
+      return;
+    }
+    const skillsIdx = path.match(/\/docs\/skills\/(?:index\.html)?$/i);
+    if (skillsIdx) {
+      const base = path.slice(0, path.indexOf('/docs/skills/')) + '/';
+      window.location.replace(base + '#/skills');
+      return;
+    }
+    const docMatch = path.match(/\/docs\/(getting-started|guide|maintenance|roadmap)\.html$/i);
+    if (docMatch) {
+      const base = path.slice(0, path.indexOf('/docs/')) + '/';
+      window.location.replace(base + '#/docs/' + docMatch[1]);
+      return;
+    }
+    if (/\/docs\/(?:index\.html)?$/i.test(path)) {
+      const base = path.slice(0, path.indexOf('/docs/')) + '/';
+      window.location.replace(base + '#/docs/getting-started');
+    }
+  })();
+</script>
+</head>
+<body class="bg-ribbed-orange">
+<div class="cotton-overlay" aria-hidden="true"></div>
+<main class="error-stage">
+  <section class="nb-window error-window">
+    <div class="nb-titlebar">
+      <span class="nb-titlebar-text">ERROR_404.EXE</span>
+      <span class="nb-dots" aria-hidden="true"><i></i><i></i><i class="is-red"></i></span>
+    </div>
+    <div class="error-body">
+      <span class="nb-tag nb-tag-red">STATUS 404</span>
+      <h1>这页拉链崩开了。</h1>
+      <p>你访问的页面可能已迁移到新的数据驱动目录，或地址拼写有误。</p>
+      <div class="error-actions">
+        <a class="nb-btn nb-btn-yellow" href="./">← 回到 Agent Skills</a>
+        <a class="nb-btn nb-btn-white" href="./#/skills">浏览 SKILLS.EXE</a>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>
