@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="diagram-authoring" agent="diagram-authoring" version="24.0.0" type="device">
+  <diagram id="f065ed4007ba" name="API 鉴权与订单创建时序">
+        <mxGraphModel dx="800" dy="600" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1710" pageHeight="1159" background="#FFFFFF" math="0" shadow="0">
+          <root>
+        <mxCell id="0" />
+        <mxCell id="2" value="区域与标题（锁定）" parent="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="region-edge" value="" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;locked=1;movable=0;resizable=0;editable=0;fillColor=#E6F0FB;strokeColor=#C7C8C9;strokeWidth=1;dashed=0" vertex="1" parent="2">
+          <mxGeometry x="412.64" y="93.6" width="272.0" height="843.8" as="geometry" />
+        </mxCell>
+        <mxCell id="region-label-edge" value="接入层" style="text;html=1;align=center;verticalAlign=middle;rounded=1;spacingLeft=6;spacingRight=6;strokeColor=none;fillColor=#E6F0FB;locked=1;movable=0;resizable=0;editable=0;fontColor=#1F2328;fontSize=18;fontFamily=Courier New" vertex="1" parent="2">
+          <mxGeometry x="518.64" y="103.6" width="60.0" height="28.0" as="geometry" />
+        </mxCell>
+        <mxCell id="region-core" value="" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;locked=1;movable=0;resizable=0;editable=0;fillColor=#E6F0FB;strokeColor=#C7C8C9;strokeWidth=1;dashed=0" vertex="1" parent="2">
+          <mxGeometry x="743.04" y="93.6" width="606.0" height="843.8" as="geometry" />
+        </mxCell>
+        <mxCell id="region-label-core" value="业务服务" style="text;html=1;align=center;verticalAlign=middle;rounded=1;spacingLeft=6;spacingRight=6;strokeColor=none;fillColor=#E6F0FB;locked=1;movable=0;resizable=0;editable=0;fontColor=#1F2328;fontSize=18;fontFamily=Courier New" vertex="1" parent="2">
+          <mxGeometry x="1006.04" y="103.6" width="80.0" height="28.0" as="geometry" />
+        </mxCell>
+        <mxCell id="lifeline-client" value="" style="endArrow=none;dashed=1;dashPattern=6 4;html=1;strokeColor=#C7C8C9;strokeWidth=1.5" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="175.32" y="295.77" as="sourcePoint" /><mxPoint x="175.32" y="903.4" as="targetPoint" /></mxGeometry>
+        </mxCell>
+        <mxCell id="lifeline-gw" value="" style="endArrow=none;dashed=1;dashPattern=6 4;html=1;strokeColor=#C7C8C9;strokeWidth=1.5" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="548.64" y="319.4" as="sourcePoint" /><mxPoint x="548.64" y="903.4" as="targetPoint" /></mxGeometry>
+        </mxCell>
+        <mxCell id="lifeline-order" value="" style="endArrow=none;dashed=1;dashPattern=6 4;html=1;strokeColor=#C7C8C9;strokeWidth=1.5" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="884.04" y="301.9" as="sourcePoint" /><mxPoint x="884.04" y="903.4" as="targetPoint" /></mxGeometry>
+        </mxCell>
+        <mxCell id="lifeline-db" value="" style="endArrow=none;dashed=1;dashPattern=6 4;html=1;strokeColor=#C7C8C9;strokeWidth=1.5" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="1213.04" y="293.2" as="sourcePoint" /><mxPoint x="1213.04" y="903.4" as="targetPoint" /></mxGeometry>
+        </mxCell>
+        <mxCell id="lifeline-mq" value="" style="endArrow=none;dashed=1;dashPattern=6 4;html=1;strokeColor=#C7C8C9;strokeWidth=1.5" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="1560.4" y="283.2" as="sourcePoint" /><mxPoint x="1560.4" y="903.4" as="targetPoint" /></mxGeometry>
+        </mxCell>
+        <UserObject id="n-client" label="Web 前端" node_id="client" kind="client" emphasis="primary" level="accent">
+          <mxCell style="ellipse;whiteSpace=wrap;html=1;fillColor=#DDEAFA;strokeColor=#0969DA;strokeWidth=3;fontSize=15;fontFamily=Courier New" vertex="1" parent="1">
+          <mxGeometry x="24.0" y="194.23" width="302.64" height="101.54" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="n-gw" label="API 网关&lt;br&gt;JWT / 限流" tooltip="JWT / 限流" node_id="gw" kind="security" group="edge" emphasis="normal" level="neutral">
+          <mxCell style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#1F2328;strokeWidth=2;fontSize=14;fontFamily=Courier New" vertex="1" parent="1">
+          <mxGeometry x="446.64" y="170.6" width="204.0" height="148.8" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="n-order" label="订单服务" node_id="order" kind="service" group="core" emphasis="primary" level="accent">
+          <mxCell style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#DDEAFA;strokeColor=#0969DA;strokeWidth=3;fontSize=15;fontFamily=Courier New" vertex="1" parent="1">
+          <mxGeometry x="777.04" y="188.1" width="214.0" height="113.8" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="n-db" label="订单库" node_id="db" kind="data" group="core" emphasis="normal" level="neutral">
+          <mxCell style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=12;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#1F2328;strokeWidth=2;fontSize=14;fontFamily=Courier New" vertex="1" parent="1">
+          <mxGeometry x="1111.04" y="196.8" width="204.0" height="96.4" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="n-mq" label="消息队列" node_id="mq" kind="async" emphasis="normal" level="neutral">
+          <mxCell style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#1F2328;strokeWidth=2;fontSize=14;fontFamily=Courier New" vertex="1" parent="1">
+          <mxGeometry x="1435.04" y="206.8" width="250.72" height="76.4" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="e-0" value="1. POST /orders（携带 Token）" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeColor=#9A9C9E;strokeWidth=1.5;dashed=0;fontSize=11;fontFamily=Courier New;labelBackgroundColor=#FFFFFF;verticalAlign=bottom" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="175.32" y="373.4" as="sourcePoint" /><mxPoint x="548.64" y="373.4" as="targetPoint" /><mxPoint x="0" y="-6" as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="e-1" value="2. 校验签名与配额" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#9A9C9E;strokeWidth=1.5;dashed=0;fontSize=11;fontFamily=Courier New;labelBackgroundColor=#FFFFFF;align=left;verticalAlign=middle;spacingLeft=4" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="548.64" y="437.4" as="sourcePoint" /><mxPoint x="548.64" y="471.4" as="targetPoint" /><Array as="points"><mxPoint x="606.64" y="437.4" /><mxPoint x="606.64" y="471.4" /></Array><mxPoint x="10" y="0" as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="e-2" value="3. 转发创建订单" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeColor=#9A9C9E;strokeWidth=1.5;dashed=0;fontSize=11;fontFamily=Courier New;labelBackgroundColor=#FFFFFF;verticalAlign=bottom" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="548.64" y="535.4" as="sourcePoint" /><mxPoint x="884.04" y="535.4" as="targetPoint" /><mxPoint x="0" y="-6" as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="e-3" value="4. 写入订单与扣减库存" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeColor=#9A9C9E;strokeWidth=1;dashed=0;fontSize=11;fontFamily=Courier New;labelBackgroundColor=#FFFFFF;verticalAlign=bottom" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="884.04" y="599.4" as="sourcePoint" /><mxPoint x="1213.04" y="599.4" as="targetPoint" /><mxPoint x="0" y="-6" as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="e-4" value="5. 返回订单号" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeColor=#BCBDBE;strokeWidth=1;dashed=1;fontSize=11;fontFamily=Courier New;labelBackgroundColor=#FFFFFF;verticalAlign=bottom" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="1213.04" y="663.4" as="sourcePoint" /><mxPoint x="884.04" y="663.4" as="targetPoint" /><mxPoint x="0" y="-6" as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="e-5" value="6. 发布 OrderCreated 事件" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeColor=#BCBDBE;strokeWidth=1;dashed=1;fontSize=11;fontFamily=Courier New;labelBackgroundColor=#FFFFFF;verticalAlign=bottom" edge="1" parent="1">
+          <mxGeometry x="0.486" relative="1" as="geometry"><mxPoint x="884.04" y="727.4" as="sourcePoint" /><mxPoint x="1560.4" y="727.4" as="targetPoint" /><mxPoint x="0" y="-6" as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="e-6" value="7. 201 Created" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeColor=#BCBDBE;strokeWidth=1;dashed=1;fontSize=11;fontFamily=Courier New;labelBackgroundColor=#FFFFFF;verticalAlign=bottom" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="884.04" y="791.4" as="sourcePoint" /><mxPoint x="548.64" y="791.4" as="targetPoint" /><mxPoint x="0" y="-6" as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="e-7" value="8. 返回订单详情" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeColor=#BCBDBE;strokeWidth=1;dashed=1;fontSize=11;fontFamily=Courier New;labelBackgroundColor=#FFFFFF;verticalAlign=bottom" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="548.64" y="855.4" as="sourcePoint" /><mxPoint x="175.32" y="855.4" as="targetPoint" /><mxPoint x="0" y="-6" as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="card-0" value="&lt;div style=&quot;text-align:left;white-space:nowrap;&quot;&gt;&lt;div style=&quot;font-size:14px;line-height:1.4;margin-bottom:18.0px;&quot;&gt;&lt;b&gt;时序关键约束&lt;/b&gt;&lt;/div&gt;&lt;div style=&quot;line-height:1.6;&quot;&gt;• 幂等键由客户端生成，网关与订单服务双层校验。&lt;br&gt;&lt;br&gt;• 消息事件在数据库事务提交后异步投递，不阻塞主链路返回。&lt;/div&gt;&lt;/div&gt;" style="rounded=1;arcSize=8;dashed=1;html=1;align=left;verticalAlign=top;spacingLeft=24;spacingRight=24;spacingTop=18;spacingBottom=18;fillColor=#E6F0FB;strokeColor=#C7C8C9;strokeWidth=1;fontSize=11;fontFamily=Courier New" vertex="1" parent="1">
+          <mxGeometry x="614.88" y="1001.4" width="480.0" height="134.0" as="geometry" />
+        </mxCell>
+        <mxCell id="diagram-title" value="API 鉴权与订单创建时序" style="text;html=1;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;locked=1;movable=0;resizable=0;fontColor=#1F2328;fontSize=21;fontFamily=Courier New" vertex="1" parent="1">
+          <mxGeometry x="722.88" y="24.0" width="264.0" height="33.6" as="geometry" />
+        </mxCell>
+          </root>
+        </mxGraphModel>
+  </diagram>
+</mxfile>

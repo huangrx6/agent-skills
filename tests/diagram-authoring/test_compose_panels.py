@@ -199,12 +199,43 @@ class TestComposePanels(unittest.TestCase):
                 {"name": "main", "file": "main.json"}]}, "面板名重复"),
             ({"version": 1, "panels": [{"name": "main", "file": "main.json",
                                         "oops": 1}]}, "未知字段"),
-            ({"version": 1, "layout": "grid",
+            ({"version": 1, "layout": "spiral",
               "panels": [{"name": "main", "file": "main.json"}]}, "layout"),
+            ({"version": 1, "align": "diagonal",
+              "panels": [{"name": "main", "file": "main.json"}]}, "align"),
+            ({"version": 1, "layout": "grid", "columns": 0,
+              "panels": [{"name": "main", "file": "main.json"}]}, "columns"),
         ]
         for plan, message in cases:
             with self.subTest(plan=plan), self.assertRaisesRegex(ValueError, message):
                 self._compose(plan)
+
+    def test_grid_layout_and_stretch_align_and_shared_background(self):
+        self._write("p1.json", self._scene([_rect("n1", 0, 0, 100, 60)], background="#F7F9FB"))
+        self._write("p2.json", self._scene([_rect("n2", 0, 0, 200, 80)], background="#F7F9FB"))
+        self._write("p3.json", self._scene([_rect("n3", 0, 0, 140, 50)], background="#F7F9FB"))
+        scene = self._compose(self._plan(
+            [{"name": "p1", "file": "p1.json"},
+             {"name": "p2", "file": "p2.json"},
+             {"name": "p3", "file": "p3.json"}],
+            layout="grid", columns=2, gap=40, padding=20))
+        self.assertEqual(scene["appState"]["viewBackgroundColor"], "#F7F9FB")
+        bgs = {el["id"]: el for el in scene["elements"] if el["id"].endswith("--panel-bg")}
+        # Column 0 width = max(140, 180) = 180; Column 1 width = 240; Row 0 height = 120
+        self.assertEqual(bgs["p1--panel-bg"]["width"], 180.0)
+        self.assertEqual(bgs["p1--panel-bg"]["height"], 120.0)
+        self.assertEqual(bgs["p2--panel-bg"]["x"], 220.0)
+        self.assertEqual(bgs["p3--panel-bg"]["y"], 160.0)
+
+        col_scene = self._compose(self._plan(
+            [{"name": "p1", "file": "p1.json"},
+             {"name": "p2", "file": "p2.json"}],
+            layout="column", align="stretch", gap=40, padding=20))
+        col_bgs = {el["id"]: el for el in col_scene["elements"] if el["id"].endswith("--panel-bg")}
+        self.assertEqual(col_bgs["p1--panel-bg"]["width"], 240.0)
+        self.assertEqual(col_bgs["p2--panel-bg"]["width"], 240.0)
+        n1 = next(el for el in col_scene["elements"] if el["id"] == "p1--n1")
+        self.assertEqual(n1["x"], 70.0)  # (240 - 100) / 2 centered inside stretched panel
 
 
 if __name__ == "__main__":

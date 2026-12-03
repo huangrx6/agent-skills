@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import itertools
 import json
 import dataclasses
 import math
@@ -61,10 +62,7 @@ DIRECTION_FOR_TYPE = {
     "dependency": "TB",
     "flow": "TB",
     "state": "LR",
-    # 这两个类型**没有专用布局**，目前按分层排（SKILL.md 的类型表里写明了）。
-    # 以前它们不在这里，靠 `.get(type, "LR")` 的默认值兜着 —— 那是**静默 fallback**，
-    # 而"封闭枚举未知值判失败不 fallback"是这个项目自己的规矩。
-    # 写出来之后至少是"明说的降级"，不是"悄悄换了个算法"。
+    "sequence": "LR",
     "mindmap": "LR",
     "network": "LR",
 }
@@ -194,6 +192,10 @@ WRAP_MIN_MAIN = {"TB": 1600.0, "LR": 2400.0}
 # 交叉轴空是因为**每层没几个节点**。密集图不一样 —— 它宽高比本来就在区间内，
 # 折它只会把段间的连线拉长、横穿过去（实测：05-network 穿节点 1 → 4）。
 WRAP_MAX_LAYER_SIZE = 2
+# 多阶段分组流程在主轴过长、比例出区间时，允许按“阶段边界且跨边界边很少”的瓶颈切点折栏/折行，
+# 避免 50 节点全链路被拉成 16000px 长条或被迫人工拆成多个孤立面板。
+WRAP_STAGE_MAX_CUT_EDGES = 4
+WRAP_STAGE_MAX_SEGMENTS = 3
 
 
 def segments_needed(main_total: float, cross_total: float,
@@ -410,9 +412,377 @@ def _raise_conflicts(bad: list[tuple[str, str, int, int]], why: str) -> None:
 
 
 # ── 阶段一：分层 ────────────────────────────────────────────
+def _tighten_sources(node_ids: list[str], dag: list[dict], ranks: dict[str, int],
+                     explicit: dict[str, int] | None,
+                     groups_of: dict[str, str] | None) -> None:
+    """把悬空在最前面（入度为 0 且远早于消费方）的源节点拉近到其后继之前。
+
+    典型场景：阶段 5 的定时同步表 `sync_22827` 没有前置节点，朴素最长路径会把它扔到 rank 0
+    （紧挨着阶段 1 的入口），导致阶段 5 的区域框把阶段 1~4 全部吞进去，并拉出跨 25 层的超长边。
+    """
+    explicit_set = set(explicit or ())
+    preds = _adjacency(node_ids, dag, forward=False)
+    succ = _adjacency(node_ids, dag, forward=True)
+    order = _topological(node_ids, dag)
+    for n in reversed(order):
+        if n in explicit_set or preds[n] or not succ[n]:
+            continue
+        min_succ = min(ranks[c] for c in succ[n] if c in ranks)
+        target = min_succ - 1
+        if target <= ranks[n]:
+            continue
+        gid = groups_of.get(n) if groups_of else None
+        if gid is not None:
+            # 同组内有后继，或跨组跳跃 >= 2 层时收紧，避免把本组包围盒拉长跨过其他阶段
+            same_group_succ = any(groups_of.get(c) == gid for c in succ[n])
+            if same_group_succ or (min_succ - ranks[n] >= 2):
+                ranks[n] = target
+        elif min_succ - ranks[n] >= 3:
+            # 无分组时仅收紧悬空 ≥3 层的侧向数据源，保持常规 2~3 层架构图左列对齐稳定
+            ranks[n] = target
+
+
+def _separate_group_stages(node_ids: list[str], dag: list[dict], ranks: dict[str, int],
+                           explicit: dict[str, int] | None,
+                           groups_of: dict[str, str] | None) -> None:
+    """对有明确先后流向（单向无环）的阶段分组做层界隔离，防止相邻阶段共享同一 rank 而框体互吞。
+
+    只处理严格单向流向 `(G_a → G_b 且 G_b 不可达 G_a)`：
+    - 顺序阶段 ①→②→③→④→⑤→⑥ 自动落到互不相交的 rank 区间，彻底消除区域框重叠与夹杂非成员；
+    - 无依赖的并行分组保持同层并排，不被强行串行化；
+    - 若推进会与用户显式 `rank` 冲突，则自动跳过该对，绝不破坏硬约束。
+    """
+    if not groups_of:
+        return
+    members: dict[str, list[str]] = {}
+    for nid in node_ids:
+        gid = groups_of.get(nid)
+        if gid:
+            members.setdefault(gid, []).append(nid)
+    if len(members) < 2:
+        return
+
+    g_edges: dict[str, set[str]] = {g: set() for g in members}
+    for e in dag:
+        ga, gb = groups_of.get(e["from"]), groups_of.get(e["to"])
+        if ga and gb and ga != gb:
+            g_edges[ga].add(gb)
+
+    # 计算组间可达性，识别严格单向阶段对
+    g_reach: dict[str, set[str]] = {}
+    for g in members:
+        seen: set[str] = set()
+        stack = list(g_edges[g])
+        while stack:
+            cur = stack.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            stack.extend(g_edges.get(cur, ()))
+        g_reach[g] = seen
+
+    strict_pairs = [
+        (ga, gb)
+        for ga in members
+        for gb in sorted(g_edges[ga])
+        if ga not in g_reach[gb]
+    ]
+    if not strict_pairs:
+        return
+
+    explicit_set = set(explicit or ())
+    topo = _topological(node_ids, dag)
+    preds = _adjacency(node_ids, dag, forward=False)
+
+    for _ in range(len(members) + 1):
+        changed = False
+        for ga, gb in strict_pairs:
+            max_a = max(ranks[u] for u in members[ga])
+            min_b = min(ranks[v] for v in members[gb])
+            if min_b > max_a:
+                continue
+            delta = max_a + 1 - min_b
+            trial = dict(ranks)
+            for v in members[gb]:
+                trial[v] += delta
+            # 沿拓扑序向后推，维持每条边 rank[to] >= rank[from] + 1
+            for n in topo:
+                if preds[n]:
+                    need = max(trial[p] + 1 for p in preds[n] if p in trial)
+                    if trial[n] < need:
+                        trial[n] = need
+            if any(trial[n] != explicit[n] for n in explicit_set if n in trial):
+                continue
+            if _rank_conflicts(trial, dag):
+                continue
+            ranks.update(trial)
+            changed = True
+        if not changed:
+            break
+
+
+def _network_simplex_ranks(node_ids: list[str], dag: list[dict],
+                           ranks: dict[str, int],
+                           explicit: dict[str, int] | None,
+                           groups_of: dict[str, str] | None = None) -> None:
+    """用 Gansner Network Simplex（紧生成树 + 负割值换边）最小化全图边跨度总和与虚节点数。
+
+    - 无显式 `rank` 约束时，对每个弱连通分量执行精确的 Network Simplex，显著缩短高扇出分支
+      与延迟汇合子图的边跨度；
+    - 存在显式 `rank` 或阶段分组约束时，在不破坏任何硬约束与阶段边界的前提下执行有界跨度收紧；
+    - 仅当总边跨度严格下降且零拓扑冲突时采纳结果，确保单调不退化。
+    """
+    if len(node_ids) < 3 or not dag:
+        return
+
+    weights: dict[tuple[str, str], int] = {}
+    node_set = set(node_ids)
+    for e in dag:
+        u, v = e["from"], e["to"]
+        if u in node_set and v in node_set and u != v:
+            weights[(u, v)] = weights.get((u, v), 0) + 1
+    if not weights:
+        return
+
+    explicit_set = set(explicit or ())
+
+    def _total_span(r: dict[str, int]) -> int:
+        return sum((r[v] - r[u]) * w for (u, v), w in weights.items())
+
+    # 若存在显式 rank 约束，走安全有界收紧（绝不动 explicit 节点）
+    if explicit_set:
+        preds = _adjacency(node_ids, dag, forward=False)
+        succs = _adjacency(node_ids, dag, forward=True)
+        for _ in range(len(node_ids)):
+            changed = False
+            for nid in node_ids:
+                if nid in explicit_set:
+                    continue
+                in_w = sum(weights.get((p, nid), 0) for p in set(preds[nid]))
+                out_w = sum(weights.get((nid, c), 0) for c in set(succs[nid]))
+                lo = max((ranks[p] + 1 for p in preds[nid] if p in ranks), default=None)
+                hi = min((ranks[c] - 1 for c in succs[nid] if c in ranks), default=None)
+                target = ranks[nid]
+                if out_w > in_w and hi is not None and hi > target:
+                    target = hi
+                elif in_w > out_w and lo is not None and lo < target:
+                    target = lo
+                if target != ranks[nid]:
+                    if groups_of and nid in groups_of:
+                        gid = groups_of[nid]
+                        g_ranks = [ranks[m] for m in node_ids if groups_of.get(m) == gid]
+                        if target < min(g_ranks) or target > max(g_ranks):
+                            continue
+                    ranks[nid] = target
+                    changed = True
+            if not changed:
+                break
+        return
+
+    # 无显式 rank：按弱连通分量跑精确 Network Simplex
+    undir: dict[str, list[str]] = {n: [] for n in node_ids}
+    out_edges: dict[str, list[str]] = {n: [] for n in node_ids}
+    in_edges: dict[str, list[str]] = {n: [] for n in node_ids}
+    for (u, v) in weights:
+        undir[u].append(v)
+        undir[v].append(u)
+        out_edges[u].append(v)
+        in_edges[v].append(u)
+
+    index_of = {n: i for i, n in enumerate(node_ids)}
+    visited_all: set[str] = set()
+    trial = dict(ranks)
+
+    for seed in node_ids:
+        if seed in visited_all:
+            continue
+        comp: list[str] = []
+        q = [seed]
+        visited_all.add(seed)
+        while q:
+            cur = q.pop()
+            comp.append(cur)
+            for nb in undir[cur]:
+                if nb not in visited_all:
+                    visited_all.add(nb)
+                    q.append(nb)
+        comp.sort(key=index_of.__getitem__)
+        if len(comp) < 3:
+            continue
+        comp_set = set(comp)
+        comp_edges = [(u, v) for (u, v) in weights if u in comp_set and v in comp_set]
+        if not comp_edges:
+            continue
+
+        # 1) 构造可行紧生成树（feasible tight tree）
+        r_comp = {n: trial[n] for n in comp}
+        tree: dict[str, set[str]] = {comp[0]: set()}
+
+        def _grow_tight() -> None:
+            stack = list(tree.keys())
+            while stack:
+                v = stack.pop()
+                for w in out_edges[v]:
+                    if w in comp_set and w not in tree and r_comp[w] - r_comp[v] == 1:
+                        tree[w] = {v}
+                        tree[v].add(w)
+                        stack.append(w)
+                for u in in_edges[v]:
+                    if u in comp_set and u not in tree and r_comp[v] - r_comp[u] == 1:
+                        tree[u] = {v}
+                        tree[v].add(u)
+                        stack.append(u)
+
+        while len(tree) < len(comp):
+            _grow_tight()
+            if len(tree) >= len(comp):
+                break
+            best_edge = None
+            best_slack = math.inf
+            for u, v in comp_edges:
+                in_u = u in tree
+                in_v = v in tree
+                if in_u != in_v:
+                    sl = r_comp[v] - r_comp[u] - 1
+                    if sl < best_slack:
+                        best_slack = sl
+                        best_edge = (u, v)
+            if best_edge is None:
+                break
+            u, v = best_edge
+            delta = (r_comp[v] - r_comp[u] - 1) if (u in tree) else -(r_comp[v] - r_comp[u] - 1)
+            for n in tree:
+                r_comp[n] += delta
+
+        if len(tree) != len(comp):
+            continue
+
+        root = comp[0]
+
+        def _tree_meta() -> tuple[dict[str, int], dict[str, int], dict[str, str | None], list[str]]:
+            low: dict[str, int] = {}
+            lim: dict[str, int] = {}
+            parent: dict[str, str | None] = {root: None}
+            post: list[str] = []
+            # 迭代后序 DFS（防止超深图触发递归栈上限）
+            stack: list[tuple[str, str | None, bool]] = [(root, None, False)]
+            next_lim = 1
+            seen_dfs: set[str] = set()
+            while stack:
+                v, par, done = stack.pop()
+                if done:
+                    lim[v] = next_lim
+                    next_lim += 1
+                    post.append(v)
+                    continue
+                if v in seen_dfs:
+                    continue
+                seen_dfs.add(v)
+                parent[v] = par
+                low[v] = next_lim
+                stack.append((v, par, True))
+                for nb in sorted(tree[v], key=index_of.__getitem__, reverse=True):
+                    if nb != par and nb not in seen_dfs:
+                        stack.append((nb, v, False))
+            return low, lim, parent, post
+
+        def _calc_cut_values(parent: dict[str, str | None], post: list[str]
+                             ) -> dict[tuple[str, str], int]:
+            cuts: dict[tuple[str, str], int] = {}
+            for child in post[:-1]:
+                par = parent[child]
+                if par is None:
+                    continue
+                if (child, par) in weights:
+                    child_is_tail = True
+                    cv = weights[(child, par)]
+                else:
+                    child_is_tail = False
+                    cv = weights[(par, child)]
+                for other in in_edges[child]:
+                    if other == par or other not in comp_set:
+                        continue
+                    points_to_head = (not child_is_tail)
+                    ow = weights[(other, child)]
+                    cv += ow if points_to_head else -ow
+                    if other in tree[child]:
+                        ocv = cuts.get((other, child), cuts.get((child, other), 0))
+                        cv += -ocv if points_to_head else ocv
+                for other in out_edges[child]:
+                    if other == par or other not in comp_set:
+                        continue
+                    points_to_head = child_is_tail
+                    ow = weights[(child, other)]
+                    cv += ow if points_to_head else -ow
+                    if other in tree[child]:
+                        ocv = cuts.get((other, child), cuts.get((child, other), 0))
+                        cv += -ocv if points_to_head else ocv
+                cuts[(child, par)] = cv
+            return cuts
+
+        # 2) 迭代消去负割值树边
+        max_pivots = len(comp) * 4 + 32
+        for _ in range(max_pivots):
+            low, lim, parent, post = _tree_meta()
+            cuts = _calc_cut_values(parent, post)
+            leave = None
+            for edge_key, cv in cuts.items():
+                if cv < 0:
+                    leave = edge_key
+                    break
+            if leave is None:
+                break
+            v, w = leave
+            if (v, w) not in weights:
+                v, w = w, v
+            flip = lim[v] > lim[w]
+            tail_node = w if flip else v
+            t_lo, t_hi = low[tail_node], lim[tail_node]
+
+            def _is_desc(node: str) -> bool:
+                return t_lo <= lim[node] <= t_hi
+
+            enter = None
+            best_sl = math.inf
+            for a, b in comp_edges:
+                if (flip == _is_desc(a)) and (flip != _is_desc(b)):
+                    sl = r_comp[b] - r_comp[a] - 1
+                    if sl < best_sl:
+                        best_sl = sl
+                        enter = (a, b)
+            if enter is None:
+                break
+            tree[leave[0]].discard(leave[1])
+            tree[leave[1]].discard(leave[0])
+            tree[enter[0]].add(enter[1])
+            tree[enter[1]].add(enter[0])
+            # 沿新树前序重算 rank
+            seen_u = {root}
+            q_u = [root]
+            while q_u:
+                cur = q_u.pop()
+                for nb in tree[cur]:
+                    if nb in seen_u:
+                        continue
+                    seen_u.add(nb)
+                    if (cur, nb) in weights:
+                        r_comp[nb] = r_comp[cur] + 1
+                    else:
+                        r_comp[nb] = r_comp[cur] - 1
+                    q_u.append(nb)
+
+        min_r = min(r_comp.values())
+        for n in comp:
+            trial[n] = r_comp[n] - min_r
+
+    if not _rank_conflicts(trial, dag) and _total_span(trial) < _total_span(ranks):
+        ranks.update(trial)
+
+
 def assign_ranks(node_ids: list[str], dag: list[dict],
-                 explicit: dict[str, int] | None = None) -> dict[str, int]:
-    """最长路径分层，然后应用规格里的 `rank` 约束。
+                 explicit: dict[str, int] | None = None,
+                 groups_of: dict[str, str] | None = None) -> dict[str, int]:
+    """最长路径分层 + Network Simplex 紧致化，应用 `rank` 约束与阶段分组层界隔离。
 
     显式 `rank` 当**硬约束**：设完之后向前推后继（至少 r+1）。若因此违反 rank
     关系，抛错而不是悄悄放宽 —— 那是规格写错了，该让用户知道。
@@ -445,6 +815,11 @@ def assign_ranks(node_ids: list[str], dag: list[dict],
     bad = _rank_conflicts(ranks, dag)
     if bad:
         _raise_conflicts(bad, "rank 约束相互冲突")
+
+    _network_simplex_ranks(node_ids, dag, ranks, explicit, groups_of)
+    _tighten_sources(node_ids, dag, ranks, explicit, groups_of)
+    _separate_group_stages(node_ids, dag, ranks, explicit, groups_of)
+    _tighten_sources(node_ids, dag, ranks, explicit, groups_of)
     return ranks
 
 
@@ -571,52 +946,122 @@ def _seed_order(ranks: dict[str, int], seed: list[str]) -> dict[int, list[str]]:
     return layers
 
 
-def order_layers(ranks: dict[str, int], segments: list[dict], seed: list[str],
-                 rounds: float) -> tuple[dict[int, list[str]], int]:
-    """barycenter 多轮扫描，**每轮后数交叉并保留最优**。
+def _group_splits(order: dict[int, list[str]], groups_of: dict[str, str] | None) -> int:
+    """统计同层内同一分组被其他分组或跨层虚节点打断成多段的次数（0 = 每组在层内连续且不被旁路虚节点劈开）。"""
+    if not groups_of:
+        return 0
+    splits = 0
+    for layer in order.values():
+        seen: set[str] = set()
+        prev: str | None = None
+        for n in layer:
+            g = groups_of.get(n)
+            if g is None:
+                # 虚节点/未分组节点落在同组两个成员之间也会把区域框从中间切穿
+                prev = None
+                continue
+            if g != prev:
+                if g in seen:
+                    splits += 1
+                seen.add(g)
+                prev = g
+    return splits
 
-    保留最优这一点是关键：barycenter 不是单调改进的启发式，跑更多轮不保证更好。
-    只保留链尾那次，等于把最好的排列丢掉 —— 这也正是"多跑几轮"看起来没用的原因。
+
+def _transpose_layers(current: dict[int, list[str]], segments: list[dict],
+                      groups_of: dict[str, str] | None, max_passes: int = 4) -> None:
+    """Sugiyama 经典邻接交换（transpose）：对每层相邻节点尝试互换，严格降低交叉或分组碎片。"""
+    ranks_sorted = sorted(current)
+    for _ in range(max_passes):
+        improved = False
+        cur_score = (count_crossings(current, segments), _group_splits(current, groups_of))
+        if cur_score == (0, 0):
+            break
+        for r in ranks_sorted:
+            layer = current[r]
+            if len(layer) < 2:
+                continue
+            for i in range(len(layer) - 1):
+                layer[i], layer[i + 1] = layer[i + 1], layer[i]
+                cand_score = (count_crossings(current, segments), _group_splits(current, groups_of))
+                if cand_score < cur_score:
+                    cur_score = cand_score
+                    improved = True
+                else:
+                    layer[i], layer[i + 1] = layer[i + 1], layer[i]
+        if not improved:
+            break
+
+
+def order_layers(ranks: dict[str, int], segments: list[dict], seed: list[str],
+                 rounds: float, groups_of: dict[str, str] | None = None
+                 ) -> tuple[dict[int, list[str]], int]:
+    """多起点 barycenter 双向扫描 + 邻接交换 transpose，**每轮保留最优排列**。
+
+    保留最优这一点是关键：barycenter 不是单调改进的启发式，跑更多轮不保证更好；
+    补上 transpose 邻接交换后，可解开对称分叉同重心导致的局部死结（如双子分支反序），
+    并在交叉数相同时优先保证同组节点连续。
     """
-    current = _seed_order(ranks, seed)
-    if not current:
+    initial = _seed_order(ranks, seed)
+    if not initial:
         return {}, 0
-    best = {r: list(v) for r, v in current.items()}
-    best_cross = count_crossings(best, segments)
 
     nodes = list(ranks)
     preds = _adjacency(nodes, segments, forward=False)
     succ = _adjacency(nodes, segments, forward=True)
-    max_rank = max(current)
+    max_rank = max(initial)
 
-    # 轮数用 while 递增，而不是 `range(int(rounds))`：rounds 来自浮点参数表，
-    # 那个整数转换没有真实的失败可能，但 lint 规则 unchecked-throwing-call-python
-    # 会把**任何**裸 int()/float() 当错误报。与其加一个永远不会触发的 try 去哄它，
-    # 不如换个不需要转换的写法。附带好处：轮数不会被静默截断。
-    sweep = 0
-    while sweep < rounds:
-        sweep += 1
-        for r in range(1, max_rank + 1):
-            # 空层是合法的：显式 rank 把节点抬到高处后，中间会留下一整段没有节点的层。
-            # 不跳过就会拿着不存在的键去取列表。
-            if not current.get(r):
-                continue
-            pos = {n: i for layer in current.values() for i, n in enumerate(layer)}
-            keys = {n: _barycenter(n, preds, pos) for n in current[r]}
-            current[r] = sorted(current[r], key=lambda n: (keys[n] is None, keys[n] or 0.0))
-        c = count_crossings(current, segments)
-        if c < best_cross:
-            best, best_cross = {r: list(v) for r, v in current.items()}, c
+    best = {r: list(v) for r, v in initial.items()}
+    best_cross = count_crossings(best, segments)
+    best_score = (best_cross, _group_splits(best, groups_of))
 
-        for r in range(max_rank - 1, -1, -1):
-            if not current.get(r):
-                continue
-            pos = {n: i for layer in current.values() for i, n in enumerate(layer)}
-            keys = {n: _barycenter(n, succ, pos) for n in current[r]}
-            current[r] = sorted(current[r], key=lambda n: (keys[n] is None, keys[n] or 0.0))
+    # 尝试原序与反序两个确定性起点；仅在严格更优时替换，不扰动已零交叉的图
+    seeds = [seed]
+    if best_score > (0, 0) and len(seed) > 1:
+        seeds.append(list(reversed(seed)))
+
+    for start_seed in seeds:
+        current = _seed_order(ranks, start_seed)
+        _transpose_layers(current, segments, groups_of, max_passes=2)
         c = count_crossings(current, segments)
-        if c < best_cross:
-            best, best_cross = {r: list(v) for r, v in current.items()}, c
+        sc = (c, _group_splits(current, groups_of))
+        if sc < best_score:
+            best, best_cross, best_score = {r: list(v) for r, v in current.items()}, c, sc
+        if best_score == (0, 0):
+            break
+
+        sweep = 0
+        while sweep < rounds:
+            sweep += 1
+            for r in range(1, max_rank + 1):
+                if not current.get(r):
+                    continue
+                pos = {n: i for layer in current.values() for i, n in enumerate(layer)}
+                keys = {n: _barycenter(n, preds, pos) for n in current[r]}
+                current[r] = sorted(current[r], key=lambda n: (keys[n] is None, keys[n] or 0.0))
+            _transpose_layers(current, segments, groups_of, max_passes=2)
+            c = count_crossings(current, segments)
+            sc = (c, _group_splits(current, groups_of))
+            if sc < best_score:
+                best, best_cross, best_score = {r: list(v) for r, v in current.items()}, c, sc
+            if best_score == (0, 0):
+                break
+
+            for r in range(max_rank - 1, -1, -1):
+                if not current.get(r):
+                    continue
+                pos = {n: i for layer in current.values() for i, n in enumerate(layer)}
+                keys = {n: _barycenter(n, succ, pos) for n in current[r]}
+                current[r] = sorted(current[r], key=lambda n: (keys[n] is None, keys[n] or 0.0))
+            _transpose_layers(current, segments, groups_of, max_passes=2)
+            c = count_crossings(current, segments)
+            sc = (c, _group_splits(current, groups_of))
+            if sc < best_score:
+                best, best_cross, best_score = {r: list(v) for r, v in current.items()}, c, sc
+            if best_score == (0, 0):
+                break
+        if best_score == (0, 0):
+            break
 
     return best, best_cross
 
@@ -1315,8 +1760,10 @@ class Coords:
 
 def assign_coordinates(order: dict[int, list[str]], boxes: dict[str, Box],
                        direction: str, node_sep: float, rank_sep: float,
-                       groups_of: dict[str, str] | None = None) -> Coords:
-    """`groups_of` 是**节点 → 区域**的映射（可选），只用来决定折点位置 —— 见下面那段。"""
+                       groups_of: dict[str, str] | None = None,
+                       edges: list[dict] | None = None) -> Coords:
+    """`groups_of` 是**节点 → 区域**的映射（可选），用于决定折点位置并避免劈开区域；
+    `edges`（可选）用于多阶段折栏时校验切点处的跨栏边数，只在低割边瓶颈处折栏。"""
     live = {r: [n for n in layer if n in boxes] for r, layer in order.items()}
     live = {r: layer for r, layer in live.items() if layer}
     if not live:
@@ -1362,20 +1809,31 @@ def assign_coordinates(order: dict[int, list[str]], boxes: dict[str, Box],
                                height=b.height, rank=r)
             offset += cross_size(n) + gap_for(n, node_sep)
 
-    # ── 折段（P7）────────────────────────────────────────────
-    # 主轴太长时把层切成几段并排 —— "链式图缩到一屏是一条线"的唯一解法。
-    # 放在坐标算完之后：只是一次平移，不碰分层与层内排序的任何逻辑。
+    # ── 折段（P7 + 多阶段低割边折栏/折行）─────────────────────
+    # 1) 链式图走原 `segments_needed`；
+    # 2) 多阶段分组长流程（≥2 个分组、主轴超长、长宽比出区间）若存在“不劈开分组且
+    #    跨栏边数 ≤ WRAP_STAGE_MAX_CUT_EDGES”的瓶颈切点，也折成 2~3 栏并真实连线。
     main_total = cursor - rank_sep if len(live) > 1 else cursor
+    max_layer_real = max(
+        (sum(1 for n in layer if not n.startswith(DUMMY_PREFIX)) for layer in live.values()),
+        default=1,
+    )
     count = segments_needed(main_total, cross_max,
                             max(len(layer) for layer in live.values()), direction)
+    stage_folding = False
+    if (count == 1 and groups_of and len(set(groups_of.values())) >= 2
+            and main_total >= WRAP_MIN_MAIN.get(direction, 2400.0)):
+        aspect = (cross_max / main_total) if direction == "TB" else (main_total / cross_max)
+        if aspect < WRAP_MIN_ASPECT or aspect > WRAP_MAX_ASPECT:
+            # 目标栏数按主轴/交叉轴比值开方并受上限约束，避免窄列碎成太多栏
+            desired = max(2, min(WRAP_STAGE_MAX_SEGMENTS, round((main_total / max(cross_max, 1.0)) ** 0.5)))
+            if desired > 1 and max_layer_real <= 6:
+                count = desired
+                stage_folding = True
+
     segments: dict[int, int] = {}
     if count > 1:
         ranks = sorted(live)
-        per_segment = -(-len(ranks) // count)          # 向上取整
-        # ⚠️ **折点不许切进一个区域**。区域是"一块连续的东西"，被折成两栏就不是一块了 ——
-        # 而且区域的包围盒会横跨两栏，把两栏之间的节点全包进去（实测：一张 29 层、
-        # 8 个区域的图，按等差折点会把 3 个区域劈开，报出 20 条"框里夹着非成员"）。
-        # 判据：相邻两层若共享同一个 group，就必须留在同一段。
         rank_groups: dict[int, set[str]] = {}
         if groups_of:
             for r, layer in live.items():
@@ -1384,13 +1842,26 @@ def assign_coordinates(order: dict[int, list[str]], boxes: dict[str, Box],
         allowed = [j for j in range(1, len(ranks))
                    if not (rank_groups.get(ranks[j], set())
                            & rank_groups.get(ranks[j - 1], set()))]
+        cut_edge_count: dict[int, int] = {}
+        # 多阶段折栏额外过滤：只保留跨切点边数很少（低割边瓶颈）的切点，
+        # 防止把高耦合密集图硬切开造出十几条跨栏长线。
+        if stage_folding and edges:
+            rank_of_node = {nid: p.rank for nid, p in placed.items() if not nid.startswith(DUMMY_PREFIX)}
+            bottleneck: list[int] = []
+            for j in allowed:
+                cut_rank = ranks[j]
+                cross_edges = sum(
+                    1 for e in edges
+                    if e["from"] in rank_of_node and e["to"] in rank_of_node
+                    and ((rank_of_node[e["from"]] < cut_rank <= rank_of_node[e["to"]])
+                         or (rank_of_node[e["to"]] < cut_rank <= rank_of_node[e["from"]]))
+                )
+                cut_edge_count[j] = cross_edges
+                if cross_edges <= WRAP_STAGE_MAX_CUT_EDGES:
+                    bottleneck.append(j)
+            allowed = bottleneck
 
         def partition(limit: int) -> list[int] | None:
-            """在允许的位置切，让每段不超过 limit 层；做不到就返回 None。
-
-            贪心**尽量晚切**（每段塞满再切）—— 这样段数最少，也就是"用最少的栏数
-            把最长的那一栏压到 limit 以内"。
-            """
             cuts: list[int] = []
             start = 0
             while len(ranks) - start > limit:
@@ -1401,62 +1872,121 @@ def assign_coordinates(order: dict[int, list[str]], boxes: dict[str, Box],
                 cuts.append(cut)
                 start = cut
                 if len(cuts) >= count:
-                    return None          # 段数超了：这个 limit 不可行
+                    return None
             return cuts
 
-        # 目标不是"每段尽量一样长"，而是**把最长的那一段压下来** ——
-        # 折段本来就是为了别让画布拉成一条长条，所以约束在**最长段**上。
-        # 旧的写法是"够长了就切"，被区域边界一挡就睡得很不均（实测 Spring 那张
-        # 折成 9 / 16 / 5：中间一栏是旁边的三倍高）。
         best_cuts: list[int] | None = None
-        low_limit, high_limit = -(-len(ranks) // count), len(ranks)
-        while low_limit <= high_limit:
-            middle = (low_limit + high_limit) // 2
-            got = partition(middle)
-            if got is None:
-                low_limit = middle + 1
-            else:
-                best_cuts = got
-                high_limit = middle - 1
-        cuts = sorted(best_cuts or [])
-        segments = {}
-        current = 0
-        for index, r in enumerate(ranks):
-            if current < len(cuts) and index >= cuts[current]:
-                current += 1
-            segments[r] = current
-        segment_first: dict[int, int] = {}
-        for r in ranks:
-            segment_first.setdefault(segments[r], r)
-        # 平移：**每段都当作独立的一栏**摆在交叉轴上，主轴各自从 0 重新开始。
-        for r in ranks:
-            segment = segments[r]
-            # 交叉轴：每段往右让开一个"段宽 + 段间空档"。第 0 段不让。
-            cross_shift = segment * (cross_max + WRAP_SEGMENT_GAP)
-            # 主轴：**每段都从 0 重新开始**。
-            # 少了这一步就不是"折"，而是"斜着错开的楼梯" —— 高度一点没降，只多了宽度，
-            # 长宽比数字会变好看但图反而更大。第一版就漏了这一步。
-            main_shift = main_start[segment_first[segment]] if segment else 0.0
-            if not cross_shift and not main_shift:
-                continue
-            for n in live[r]:
-                p = placed[n]
-                if direction == "TB":
-                    placed[n] = Placed(id=p.id, x=round(p.x + cross_shift, 2),
-                                       y=round(p.y - main_shift, 2), width=p.width,
-                                       height=p.height, rank=p.rank)
+        if stage_folding and allowed and len(allowed) <= 18:
+            # 多阶段折栏：在目标栏数对应的合法低割边切点组合中，
+            # 以真实像素栏高均衡与可读长宽比为主、跨栏割边数为次进行联合最优选择。
+            rank_heights = [main_extent[r] + rank_sep for r in ranks]
+            prefix_h = [0.0]
+            for rh in rank_heights:
+                prefix_h.append(prefix_h[-1] + rh)
+            total_h = max(1.0, prefix_h[-1] - rank_sep)
+            target_k = min(count - 1, len(allowed))
+            best_score = math.inf
+            for comb in itertools.combinations(allowed, target_k):
+                pts_c = (0,) + comb + (len(ranks),)
+                seg_hs = [
+                    max(1.0, prefix_h[b] - prefix_h[a] - rank_sep)
+                    for a, b in zip(pts_c, pts_c[1:])
+                ]
+                max_h = max(seg_hs)
+                min_h = min(seg_hs)
+                est_cross = (target_k + 1) * cross_max + target_k * WRAP_SEGMENT_GAP
+                est_aspect = (est_cross / max_h) if direction == "TB" else (max_h / est_cross)
+                if est_aspect < WRAP_MIN_ASPECT:
+                    aspect_pen = (WRAP_MIN_ASPECT - est_aspect) / WRAP_MIN_ASPECT
+                elif est_aspect > WRAP_MAX_ASPECT:
+                    aspect_pen = (est_aspect - WRAP_MAX_ASPECT) / WRAP_MAX_ASPECT
                 else:
-                    placed[n] = Placed(id=p.id, x=round(p.x - main_shift, 2),
-                                       y=round(p.y + cross_shift, 2), width=p.width,
-                                       height=p.height, rank=p.rank)
+                    aspect_pen = 0.0
+                imbalance = (max_h - min_h) / max_h
+                cut_edges = sum(cut_edge_count.get(c, 0) for c in comb)
+                sc = (max_h / total_h) + 0.30 * imbalance + 0.25 * aspect_pen + 0.03 * cut_edges
+                if sc < best_score - 1e-6:
+                    best_score = sc
+                    best_cuts = list(comb)
+        elif allowed:
+            low_limit, high_limit = -(-len(ranks) // count), len(ranks)
+            while low_limit <= high_limit:
+                middle = (low_limit + high_limit) // 2
+                got = partition(middle)
+                if got is None:
+                    low_limit = middle + 1
+                else:
+                    best_cuts = got
+                    high_limit = middle - 1
+        cuts = sorted(best_cuts or [])
+        if cuts:
+            segments = {}
+            current = 0
+            for index, r in enumerate(ranks):
+                if current < len(cuts) and index >= cuts[current]:
+                    current += 1
+                segments[r] = current
+            segment_first: dict[int, int] = {}
+            for r in ranks:
+                segment_first.setdefault(segments[r], r)
+            # 按每段自身实际交叉轴宽/高（含区域内边距与标题带）紧凑排布，
+            # 既不浪费窄栏留白，又保证相邻栏的区域框之间净空充足。
+            seg_ids = sorted(set(segments.values()))
+            seg_pad_lo: dict[int, float] = {}
+            seg_pad_hi: dict[int, float] = {}
+            seg_bounds: dict[int, list[float]] = {}
+            for r in ranks:
+                seg = segments[r]
+                has_group = bool(rank_groups.get(r))
+                if has_group:
+                    seg_pad_lo[seg] = max(seg_pad_lo.get(seg, 0.0),
+                                          REGION_PAD if direction == "TB" else (REGION_PAD + REGION_HEAD + 24.0))
+                    seg_pad_hi[seg] = max(seg_pad_hi.get(seg, 0.0), REGION_PAD)
+                for n in live[r]:
+                    if n.startswith(DUMMY_PREFIX):
+                        continue
+                    p = placed[n]
+                    lo, hi = ((p.x, p.x + p.width) if direction == "TB" else (p.y, p.y + p.height))
+                    slot = seg_bounds.setdefault(seg, [lo, hi])
+                    slot[0], slot[1] = min(slot[0], lo), max(slot[1], hi)
+            seg_cross_shift: dict[int, float] = {seg_ids[0]: 0.0}
+            prev_visual_hi = seg_bounds[seg_ids[0]][1] + seg_pad_hi.get(seg_ids[0], 0.0)
+            for seg in seg_ids[1:]:
+                desired_lo = prev_visual_hi + WRAP_SEGMENT_GAP + seg_pad_lo.get(seg, 0.0)
+                shift = desired_lo - seg_bounds[seg][0]
+                seg_cross_shift[seg] = shift
+                prev_visual_hi = seg_bounds[seg][1] + shift + seg_pad_hi.get(seg, 0.0)
+
+            for r in ranks:
+                segment = segments[r]
+                cross_shift = seg_cross_shift[segment]
+                main_shift = main_start[segment_first[segment]] if segment else 0.0
+                if not cross_shift and not main_shift:
+                    continue
+                for n in live[r]:
+                    p = placed[n]
+                    if direction == "TB":
+                        placed[n] = Placed(id=p.id, x=round(p.x + cross_shift, 2),
+                                           y=round(p.y - main_shift, 2), width=p.width,
+                                           height=p.height, rank=p.rank)
+                    else:
+                        placed[n] = Placed(id=p.id, x=round(p.x - main_shift, 2),
+                                           y=round(p.y + cross_shift, 2), width=p.width,
+                                           height=p.height, rank=p.rank)
     if not segments:
         segments = {r: 0 for r in live}
-    # 空档位置**从摆好的坐标实测**，不按 `cross_max + gap/2` 解析推算 ——
-    # 两者会差：第一版按理论值算，跨段那条连线横走的那一段正好落在别的节点上。
+    # 空档位置**从摆好的坐标实测**（含分组外框余量，避免跨栏通道切进区域边框）
     extent: dict[int, list[float]] = {}
     for nid, p in placed.items():
-        lo, hi = ((p.x, p.x + p.width) if direction == "TB" else (p.y, p.y + p.height))
-        slot = extent.setdefault(segments[p.rank], [lo, hi])
+        if nid.startswith(DUMMY_PREFIX):
+            continue
+        seg = segments[p.rank]
+        in_grp = bool(groups_of and nid in groups_of)
+        pad_lo = (REGION_PAD if direction == "TB" else (REGION_PAD + REGION_HEAD + 12.0)) if in_grp else 0.0
+        pad_hi = REGION_PAD if in_grp else 0.0
+        lo, hi = ((p.x - pad_lo, p.x + p.width + pad_hi) if direction == "TB"
+                  else (p.y - pad_lo, p.y + p.height + pad_hi))
+        slot = extent.setdefault(seg, [lo, hi])
         slot[0], slot[1] = min(slot[0], lo), max(slot[1], hi)
     bands = []
     for k in range(1, max(segments.values()) + 1):
@@ -1469,10 +1999,14 @@ def _l_shape_candidates(src: Placed, dst: Placed, src_id: str, dst_id: str,
                         direction: str, out_deg: dict[str, int],
                         in_deg: dict[str, int],
                         side_out: dict[tuple[str, str], int],
-                        side_in: dict[tuple[str, str], int]) -> list[list[list[float]]]:
+                        side_in: dict[tuple[str, str], int],
+                        end_off: float = 0.0,
+                        is_diamond_src: bool = False) -> list[list[list[float]]]:
     """为错位的相邻/前向边生成干净的 1 折 L 型正交候选，避免无谓的 Z 字双拐弯。
 
     仅在侧向出口/入口没有其他同侧边争抢时才提名，防止多条边在节点侧边重合。
+    菱形决策节点允许从左右顶点（TB）或上下顶点（LR）直接引出侧分支，即使目标节点有多个入度，
+    此时目标端按 `_anchor_slots` 分配的 `end_off` 落入独立槽位，避免在目标顶边碰撞。
     是否采用仍由 `straighten` 按不穿节点、不穿自己、最小折点统一裁决。
     """
     out: list[list[list[float]]] = []
@@ -1485,21 +2019,30 @@ def _l_shape_candidates(src: Placed, dst: Placed, src_id: str, dst_id: str,
         if abs(dst_cy - src_cy) < min_offset:
             return out
         above = dst_cy < src_cy
-        # L1: 从 src 右边出 → 竖直进 dst 顶/底边
+        # L1: 从 src 右边出 → 竖直进 dst 顶/底边（同面不能同时有出边争抢）
         dst_face = "bottom" if above else "top"
-        if out_deg.get(src_id, 0) == 1 and side_in.get((dst_id, dst_face), 0) == 1:
+        if (out_deg.get(src_id, 0) == 1
+                and side_in.get((dst_id, dst_face), 0) == 1
+                and side_out.get((dst_id, dst_face), 0) == 0):
             start = [src.x + src.width, src_cy]
             end = [dst.x + dst.width / 2.0,
                    (dst.y + dst.height) if above else dst.y]
             if (end[0] - start[0] >= EDGE_MIN
                     and abs(end[1] - start[1]) >= EDGE_MIN):
                 out.append([start, [end[0], start[1]], end])
-        # L2: 从 src 顶/底边出 → 水平进 dst 左边
+        # L2: 从 src 顶/底边出 → 水平进 dst 左边（同面不能同时有入边争抢）
         src_face = "top" if above else "bottom"
-        if side_out.get((src_id, src_face), 0) == 1 and in_deg.get(dst_id, 0) == 1:
+        if (side_out.get((src_id, src_face), 0) == 1
+                and side_in.get((src_id, src_face), 0) == 0
+                and (in_deg.get(dst_id, 0) == 1 or is_diamond_src)):
             start = [src.x + src.width / 2.0,
                      src.y if above else (src.y + src.height)]
-            end = [dst.x, dst_cy]
+            if in_deg.get(dst_id, 0) > 1 and dst.height > 2 * PORT_SNAP_MARGIN:
+                ey = round(min(max(dst_cy + end_off, dst.y + PORT_SNAP_MARGIN),
+                               dst.y + dst.height - PORT_SNAP_MARGIN), 2)
+            else:
+                ey = dst_cy
+            end = [dst.x, ey]
             if (end[0] - start[0] >= EDGE_MIN
                     and abs(end[1] - start[1]) >= EDGE_MIN):
                 out.append([start, [start[0], end[1]], end])
@@ -1511,21 +2054,30 @@ def _l_shape_candidates(src: Placed, dst: Placed, src_id: str, dst_id: str,
         if abs(dst_cx - src_cx) < min_offset:
             return out
         left_side = dst_cx < src_cx
-        # L1: 从 src 底边出 → 水平进 dst 左/右边
+        # L1: 从 src 底边出 → 水平进 dst 左/右边（同面不能同时有出边争抢）
         dst_face = "right" if left_side else "left"
-        if out_deg.get(src_id, 0) == 1 and side_in.get((dst_id, dst_face), 0) == 1:
+        if (out_deg.get(src_id, 0) == 1
+                and side_in.get((dst_id, dst_face), 0) == 1
+                and side_out.get((dst_id, dst_face), 0) == 0):
             start = [src_cx, src.y + src.height]
             end = [(dst.x + dst.width) if left_side else dst.x,
                    dst.y + dst.height / 2.0]
             if (end[1] - start[1] >= EDGE_MIN
                     and abs(end[0] - start[0]) >= EDGE_MIN):
                 out.append([start, [start[0], end[1]], end])
-        # L2: 从 src 左/右边出 → 竖直进 dst 顶边
+        # L2: 从 src 左/右边出 → 竖直进 dst 顶边（同面不能同时有入边争抢）
         src_face = "left" if left_side else "right"
-        if side_out.get((src_id, src_face), 0) == 1 and in_deg.get(dst_id, 0) == 1:
+        if (side_out.get((src_id, src_face), 0) == 1
+                and side_in.get((src_id, src_face), 0) == 0
+                and (in_deg.get(dst_id, 0) == 1 or is_diamond_src)):
             start = [src.x if left_side else (src.x + src.width),
                      src.y + src.height / 2.0]
-            end = [dst_cx, dst.y]
+            if in_deg.get(dst_id, 0) > 1 and dst.width > 2 * PORT_SNAP_MARGIN:
+                ex = round(min(max(dst_cx + end_off, dst.x + PORT_SNAP_MARGIN),
+                               dst.x + dst.width - PORT_SNAP_MARGIN), 2)
+            else:
+                ex = dst_cx
+            end = [ex, dst.y]
             if (end[1] - start[1] >= EDGE_MIN
                     and abs(end[0] - start[0]) >= EDGE_MIN):
                 out.append([start, [end[0], start[1]], end])
@@ -1535,7 +2087,10 @@ def _l_shape_candidates(src: Placed, dst: Placed, src_id: str, dst_id: str,
 # ── 边路径 ──────────────────────────────────────────────────
 def route_edges(origins: list[dict], segments: list[dict],
                 placed: dict[str, Placed], direction: str,
-                reversed_set: set[tuple[str, str]], align: bool = True) -> list[dict]:
+                reversed_set: set[tuple[str, str]], align: bool = True,
+                groups_of: dict[str, str] | None = None,
+                candidate_out: list[list[list[list[float]]]] | None = None,
+                shapes_of: dict[str, str] | None = None) -> list[dict]:
     """把（可能经过虚节点的）原始边连成折线。
 
     遍历的是**原始边**而不是边段 —— 拆出来的首段也带虚节点，按段遍历会把
@@ -1550,10 +2105,10 @@ def route_edges(origins: list[dict], segments: list[dict],
         chain = _follow(idx, e, segments, placed)
         if len(chain) >= 2:
             resolved.append((idx, chain))
-    # 主轴链拉直（只动交叉轴，且先量间隙）。放在锚点分配**之前** ——
+    # 主轴链拉直（只动交叉轴，且先量间隙与分组包围盒）。放在锚点分配**之前** ——
     # 贴点要按最终位置算，先分锚点再挪节点等于白算。
     if align:
-        _align_spine(placed, origins, direction)
+        _align_spine(placed, origins, direction, groups_of=groups_of)
     gaps = _rank_gaps(placed, direction)
     starts, ends = _anchor_slots(resolved, placed, direction)
 
@@ -1582,26 +2137,40 @@ def route_edges(origins: list[dict], segments: list[dict],
                 side_out[(s_id, s_face)] = side_out.get((s_id, s_face), 0) + 1
                 side_in[(d_id, d_face)] = side_in.get((d_id, d_face), 0) + 1
 
+    # 菱形三顶点路由：若某菱形决策节点的侧分支从左/右顶点（TB）或上/下顶点（LR）的 1 折 L 型路径完全通畅，
+    # 则把该边从主出口面（底边/右边）的 `_anchor_slots` 中排除，使剩余直下主分支独占中心顶点（offset=0）无折直出。
+    if shapes_of:
+        diamond_side_idx: set[int] = set()
+        for idx, chain in resolved:
+            s_id, d_id = chain[0], chain[-1]
+            if shapes_of.get(s_id) != "diamond" or not (2 <= out_deg.get(s_id, 0) <= 3):
+                continue
+            l_cands = _l_shape_candidates(
+                placed[s_id], placed[d_id], s_id, d_id,
+                direction, out_deg, in_deg, side_out, side_in,
+                end_off=ends.get(idx, 0.0), is_diamond_src=True)
+            for cand in l_cands:
+                if (not nodes_hit_by_polyline(cand, placed, {s_id, d_id})
+                        and not _crosses_own_nodes(cand, placed, s_id, d_id)):
+                    diamond_side_idx.add(idx)
+                    break
+        if diamond_side_idx:
+            starts_filtered = [
+                (idx, chain) for idx, chain in resolved
+                if idx not in diamond_side_idx
+            ]
+            starts_only, _ = _anchor_slots(starts_filtered, placed, direction)
+            for idx, off in starts_only.items():
+                starts[idx] = off
+
+    candidate_pool: list[list[list[list[float]]]] = []
     for idx, chain in resolved:
         e = origins[idx]
         pts = _points(chain, placed, direction, starts[idx], ends[idx])
-        # 推开挡路的节点。排除自己的两端 —— 它们本来就贴着线。
         pts = avoid_nodes(pts, placed, {chain[0], chain[-1]})
-        # 最后一道：能直就直。上一步只保证「不穿节点」，不保证「不绕远」——
-        # 虚节点车道会把跨层边牵着在每一层横移一次（实测偏离直线 324px）。
         waypoints = [[placed[n].x + placed[n].width / 2,
                       placed[n].y + placed[n].height / 2] for n in chain[1:-1]]
         start_rank, end_rank = placed[chain[0]].rank, placed[chain[-1]].rank
-        # 第二条候选：**丢掉落在首尾跨度之外的虚节点行**，剩下的按行进方向排好 ——
-        # 这样纵向移动是单调的（0 次来回）。实测 3 条来回边都是被“绕出去的行”拖的：
-        # 目标行 547，而某个虚节点行在 572，于是必须先下去再回来。
-        # 实测这几条边的来回是**同一个病**：路由要经过的虚节点行/列落在首尾跨度之外，
-        # 路径就只能先出去再回来。虚节点的位置是分层布局给的（它给长边留的空位），跟这条
-        # 边要往哪走没关系。所以给两条把它拉回跨度内的候选：
-        #   ① 丢掉跨度外的那些站；② 保留站、但把**横轴坐标夹进跨度**。
-        #
-        # ⚠️ 横轴是 x 还是 y **由方向决定** —— 这里曾经写死用 y，于是 TB 图那边等于没做
-        # （TB 的横轴是 x）。是量 03-dependency 时发现「过滤前后结果一样」抓出来的。
         cross = 1 if direction == "LR" else 0
         low, high = sorted((pts[0][cross], pts[-1][cross]))
         backwards = pts[0][cross] > pts[-1][cross]
@@ -1619,19 +2188,19 @@ def route_edges(origins: list[dict], segments: list[dict],
             if alternative and alternative != waypoints:
                 variants.append(_orthogonal_path(pts[0], pts[-1], alternative, direction,
                                                  gaps, start_rank, end_rank))
-        # 1 折 L 型正交候选：错位且无遮挡时只需 1 个柔和拐角，不再强制走 Z 字双折
         variants.extend(_l_shape_candidates(
             placed[chain[0]], placed[chain[-1]], chain[0], chain[-1],
-            direction, out_deg, in_deg, side_out, side_in))
-        pts = straighten(pts, placed, {chain[0], chain[-1]}, orthogonals=variants,
-                         endpoints=(chain[0], chain[-1]))
+            direction, out_deg, in_deg, side_out, side_in,
+            end_off=ends.get(idx, 0.0),
+            is_diamond_src=bool(shapes_of and shapes_of.get(chain[0]) == "diamond")))
+        viable = _straighten_viable(
+            pts, placed, {chain[0], chain[-1]}, orthogonals=variants,
+            endpoints=(chain[0], chain[-1]), direction=direction)
+        pts = viable[0][1] if viable else [[round(x, 2), round(y, 2)] for x, y in pts]
         a, b = e["from"], e["to"]
-        # A→B and B→A become the same ordered pair in the temporary DAG.
-        # Preserve reversal per edge; looking up the pair reverses BOTH messages.
         was_reversed = e.get("_cycle_reversed", (b, a) in reversed_set)
+        pool_paths = [list(reversed(p)) if was_reversed else p for _t, p in viable[:12]]
         if was_reversed:
-            # 回到原始方向。只翻折线点不动 from/to 的话，报告里的两端与点的走向相反 ——
-            # 下游照着 from→to 画箭头就会画反。
             a, b = b, a
             pts = list(reversed(pts))
         rec = {"from": a, "to": b, "points": pts, "reversed": was_reversed,
@@ -1640,7 +2209,153 @@ def route_edges(origins: list[dict], segments: list[dict],
         if e.get("id") is not None:
             rec["id"] = e["id"]
         out.append(rec)
+        if candidate_out is not None:
+            candidate_out.append(pool_paths)
     return out
+
+
+def _uncross_same_face_ports(routed: list[dict], placed: dict[str, Placed]) -> int:
+    """若两条几何相交的边共享同一源节点或同一目标节点的同一盒面，尝试互换它们的端口槽位。
+
+    典型场景：跨层边在 `_anchor_slots` 按虚节点位置分到了左侧底口，但后续正交避障实际改走右侧通道，
+    与同源另一条往左走的短边在节点门口打结。互换同面端口并平移首/末垂直引出段即可零代价解结。
+    """
+    pairs = geometric_crossing_pairs(routed)
+    if not pairs:
+        return 0
+    swapped = 0
+    for ei, ej in pairs:
+        e1, e2 = routed[ei], routed[ej]
+        if not _polylines_cross(e1["points"], e2["points"]):
+            continue
+        for end_key, is_start in (("from", True), ("to", False)):
+            if e1[end_key] != e2[end_key]:
+                continue
+            nid = e1[end_key]
+            box = placed.get(nid)
+            if box is None:
+                continue
+            p1, p2 = e1["points"], e2["points"]
+            if len(p1) < 3 or len(p2) < 3:
+                continue
+            idx_a, idx_b = (0, 1) if is_start else (-1, -2)
+            n1 = _outward_normal(p1[idx_a], box)
+            n2 = _outward_normal(p2[idx_a], box)
+            if n1 is None or n1 != n2:
+                continue
+            t_ax = 0 if n1[1] != 0 else 1
+            if (abs(p1[idx_a][t_ax] - p1[idx_b][t_ax]) > 0.5
+                    or abs(p2[idx_a][t_ax] - p2[idx_b][t_ax]) > 0.5):
+                continue
+            v1, v2 = p1[idx_a][t_ax], p2[idx_a][t_ax]
+            if abs(v1 - v2) < 0.5:
+                continue
+            def _port_variants(path: list, new_val: float) -> list[list[list[float]]]:
+                cands: list[list[list[float]]] = []
+                # 方案 1：仅平移首/末垂直引出段到新端口坐标
+                t = [list(pt) for pt in path]
+                t[idx_a][t_ax] = new_val
+                t[idx_b][t_ax] = new_val
+                cands.append(_drop_collinear(t))
+                # 方案 2：若换口后新坐标本身已通畅，直接省去多余的横移回折（4 折 → 2 折，零往返）
+                if len(path) >= 5:
+                    t2 = [list(pt) for pt in path]
+                    if is_start:
+                        t2[0][t_ax] = new_val
+                        t2[2][t_ax] = new_val
+                        t2[3][t_ax] = new_val
+                        cands.append(_drop_collinear([t2[0], t2[3]] + t2[4:]))
+                    else:
+                        t2[-1][t_ax] = new_val
+                        t2[-3][t_ax] = new_val
+                        t2[-4][t_ax] = new_val
+                        cands.append(_drop_collinear(t2[:-4] + [t2[-4], t2[-1]]))
+                return cands
+
+            def _pair_cross(pa: list, pb: list) -> int:
+                c = 1 if _polylines_cross(pa, pb) else 0
+                for ok, oe in enumerate(routed):
+                    if ok in (ei, ej):
+                        continue
+                    if _polylines_cross(pa, oe["points"]):
+                        c += 1
+                    if _polylines_cross(pb, oe["points"]):
+                        c += 1
+                return c
+
+            base_c = _pair_cross(p1, p2)
+            best_pair = None
+            best_c = base_c
+            for c1 in _port_variants(p1, v2):
+                if not _path_is_sane(c1, p1, placed, e1["from"], e1["to"]):
+                    continue
+                for c2 in _port_variants(p2, v1):
+                    if not _path_is_sane(c2, p2, placed, e2["from"], e2["to"]):
+                        continue
+                    cc = _pair_cross(c1, c2)
+                    if cc < best_c:
+                        best_c = cc
+                        best_pair = (c1, c2)
+            if best_pair is not None:
+                e1["points"], e2["points"] = best_pair
+                swapped += 1
+                break
+    return swapped
+
+
+def _resolve_remaining_crossings(routed: list[dict],
+                                 candidate_pool: list[list[list[list[float]]]],
+                                 placed: dict[str, Placed],
+                                 direction: str) -> int:
+    """在 `_spread_lanes` 排好同通道轨道之后，仅对仍然几何相交的边解开同面端口打结并从无撞节点正交候选中切换。"""
+    if len(routed) < 2 or len(candidate_pool) != len(routed):
+        return 0
+    switched = _uncross_same_face_ports(routed, placed)
+    for _pass in range(2):
+        pairs = geometric_crossing_pairs(routed)
+        if not pairs:
+            break
+        involved = sorted({idx_e for pair in pairs for idx_e in pair})
+        changed = False
+        for ei in involved:
+            alts = candidate_pool[ei]
+            if len(alts) <= 1:
+                continue
+            cur = routed[ei]["points"]
+            # 若该边已被 wrap_route 改写（起止点不在原候选里），不覆盖跨栏路由
+            if not any(cand[0] == cur[0] and cand[-1] == cur[-1] for cand in alts):
+                continue
+
+            def _edge_crosses(path: list[list[float]]) -> int:
+                return sum(
+                    1 for oj, other in enumerate(routed)
+                    if oj != ei and _polylines_cross(path, other["points"])
+                )
+
+            cur_cross = _edge_crosses(cur)
+            if cur_cross == 0:
+                continue
+            cur_score = (cur_cross, max(0, len(cur) - 2), _is_slanted(cur))
+            best_path = cur
+            best_score = cur_score
+            for cand in alts:
+                if _is_slanted(cand) and not _is_slanted(cur):
+                    continue
+                sc = (_edge_crosses(cand), max(0, len(cand) - 2), _is_slanted(cand))
+                if sc < best_score:
+                    best_score = sc
+                    best_path = cand
+            if best_path is not cur:
+                routed[ei]["points"] = best_path
+                changed = True
+                switched += 1
+        if not changed:
+            break
+    if geometric_crossing_pairs(routed):
+        switched += _uncross_same_face_ports(routed, placed)
+    if switched:
+        _spread_lanes(routed, placed, direction, corridor_tol=23.5)
+    return switched
 
 
 def _follow(origin_idx: int, origin_edge: dict, segments: list[dict],
@@ -1689,7 +2404,8 @@ def _corridors(placed: dict[str, Placed], direction: str) -> dict[int, tuple[flo
         else:
             low = max(n.y + n.height for n in by_rank[lower])
             high = min(n.y for n in by_rank[upper])
-        out[lower] = (low, high)
+        if low < high:
+            out[lower] = (low, high)
     return out
 
 
@@ -1790,33 +2506,95 @@ def _pick_lane(center: float, lane_no: int, step: float,
     return fallback if fallback is not None else center
 
 
+def _order_channel_lanes(lane_items: list[list[list]], routed: list[dict]) -> list[int]:
+    """求同一通道内各车道的最佳轨道顺序（从小坐标到大坐标），最小化支腿与主横段的几何交叉。
+
+    对每一条共线段，记录其两端垂直支腿的方向（-1 = 朝小坐标，+1 = 朝大坐标）：
+    若轨道 A 在 B 之前（t_A < t_B），则：
+      - A 朝大坐标(+1)的支腿若落在 B 的跨度内，就会穿过 B；
+      - B 朝小坐标(-1)的支腿若落在 A 的跨度内，就会穿过 A。
+    车道数 ≤ 6 时枚举全排列求全局最优；> 6 时用净得分排序 + 两两交换爬山。
+    """
+    k = len(lane_items)
+    if k <= 1:
+        return list(range(k))
+
+    legs_of: dict[tuple[int, int], list[tuple[float, int]]] = {}
+    for bucket in lane_items:
+        for item in bucket:
+            ei, si, fixed_axis, coord = item[0], item[1], item[2], item[3]
+            cross = 1 - fixed_axis
+            pts = routed[ei]["points"]
+            legs: list[tuple[float, int]] = []
+            if si > 0:
+                delta = pts[si - 1][fixed_axis] - coord
+                if abs(delta) > 0.5:
+                    legs.append((pts[si][cross], -1 if delta < 0 else 1))
+            if si + 2 < len(pts):
+                delta = pts[si + 2][fixed_axis] - coord
+                if abs(delta) > 0.5:
+                    legs.append((pts[si + 1][cross], -1 if delta < 0 else 1))
+            legs_of[(ei, si)] = legs
+
+    cost = [[0] * k for _ in range(k)]
+    for la in range(k):
+        for lb in range(k):
+            if la == lb:
+                continue
+            hits = 0
+            for ia in lane_items[la]:
+                a_legs = legs_of[(ia[0], ia[1])]
+                a_lo, a_hi = ia[4], ia[5]
+                for ib in lane_items[lb]:
+                    b_lo, b_hi = ib[4], ib[5]
+                    for c, d in a_legs:
+                        if d > 0 and b_lo + 0.5 < c < b_hi - 0.5:
+                            hits += 1
+                    for c, d in legs_of[(ib[0], ib[1])]:
+                        if d < 0 and a_lo + 0.5 < c < a_hi - 0.5:
+                            hits += 1
+            cost[la][lb] = hits
+
+    def total_cost(seq: tuple[int, ...] | list[int]) -> int:
+        s = 0
+        for i in range(len(seq)):
+            a = seq[i]
+            for j in range(i + 1, len(seq)):
+                s += cost[a][seq[j]]
+        return s
+
+    if k <= 6:
+        best_perm = min(itertools.permutations(range(k)), key=total_cost)
+        return list(best_perm)
+
+    order = sorted(range(k), key=lambda a: sum(cost[a][b] - cost[b][a] for b in range(k)))
+    cur = total_cost(order)
+    for _ in range(k * 2):
+        improved = False
+        for i in range(k - 1):
+            order[i], order[i + 1] = order[i + 1], order[i]
+            cand = total_cost(order)
+            if cand < cur:
+                cur = cand
+                improved = True
+            else:
+                order[i], order[i + 1] = order[i + 1], order[i]
+        if not improved:
+            break
+    return order
+
+
 def _spread_lanes(routed: list[dict], placed: dict[str, Placed],
-                  direction: str) -> int:
-    """把**共线且区间重叠**的段错开 —— 治「线与线重合」。
+                  direction: str, corridor_tol: float = 1.0) -> int:
+    """把**共线且区间重叠**的段错开，并按通道嵌套顺序排布轨道 —— 同时治「线与线重合」和「同通道自相交」。
 
-    病根：`_orthogonal_path` 里所有跨层段用的都是**同一个**车道坐标
-    （`_rank_gaps` 给的空档中线）。于是同一个空档里，只要两条边的交叉轴区间
-    有重叠，它们就精确画在同一条线上 —— 看上去是一根线，其实是两根。
-    实测：01-architecture 里 `order→user` 与 `order→cache` 在 x=966 上
-    重合 225px；7 张自带图里有 5 张存在重合（最长 225px）。
-    去重逻辑本来只写在折段布局（`coords.bands`）那一个分支里，普通分层一条都没有。
-
-    做法，**先量再挪**：
-      1. 收集**所有**段（含端口引出线），按「固定轴 + 该轴坐标」分组 ——
-         同组就是共线的。斜段不参与（它不与任何段共线）。
-         端口段也收：实测 02-flow 的重合就是两条端口引出线
-         （一条进 `scan` 的顶面、一条从同一个面出来）画在同一条 x 上。
-         但**端口段只有当它垂直于所在那一面时**才允许挪 —— 否则一挪就把
-         贴点推离了那一面。
-      2. 组内按交叉轴区间做**区间着色**（first-fit）：区间重叠的段拿不同车道号。
-      3. 车道坐标 = 原坐标 ± 对称步长（沿用折段那套写法）；
-         空档放不下就压密，压到 `LANE_STEP_MIN` 为止，再不行就夹在空档/那一面里。
-      4. 逐段平移（只改固定轴分量）—— 相邻段方向不变，仍然横平竖直。
-      5. 挪完**逐边复核**：不穿节点 / 不穿自己 / 不留过短段 / 不新增主轴来回；
-         任一不满足就这条边整条回退。不硬拗：宁可留一处重合（校验会报它），
-         也不能为它把线推进节点里。
-
-    返回实际挪动的段数（给用例与调试看）。
+    做法，**先量再排再挪**：
+      1. 收集**所有**正交段（含垂直于盒面的端口引出线），按「固定轴 + 坐标」分组。
+      2. 组内按交叉轴区间做区间着色（first-fit），得到互相重叠的 K 条车道。
+      3. 调用 `_order_channel_lanes` 求 K 条车道的无交叉轨道顺序（从小坐标到大坐标），
+         让同源扇出与同汇扇入自动嵌套（不再出现两条分支在通道里互相切穿）。
+      4. 在空档窗口内围绕中线对称生成 K 条有序轨道并分配（避开全图其它边占位）。
+      5. 挪完逐边复核：不穿节点 / 不穿自己 / 不留过短段 / 不新增主轴来回；不满足则单边回退。
     """
     items: list[list] = []   # [ei, si, 固定轴, 坐标, 区间低, 区间高, 车道号, 端口节点, δ下限, δ上限]
     for ei, edge in enumerate(routed):
@@ -1844,8 +2622,6 @@ def _spread_lanes(routed: list[dict], placed: dict[str, Placed],
             if port is not None:
                 if normal is None:
                     continue
-                # 这一段必须**垂直于那一面**（走出去/进来的方向）才挪得动：
-                # 固定轴 0 = 竖段，只能贴在上下两面；固定轴 1 = 横段，只能贴在左右两面。
                 if (fixed_axis == 0 and normal[0] != 0) or \
                         (fixed_axis == 1 and normal[1] != 0):
                     continue
@@ -1855,83 +2631,187 @@ def _spread_lanes(routed: list[dict], placed: dict[str, Placed],
     if not items:
         return 0
 
-    # 按「固定轴 + 坐标」分组（同一条直线上的段）。带容差 —— 坐标都是算出来的，
-    # 回舍误差会造出两条本该当成一条的组。
     groups: list[list] = []
+    main_axis_idx = 0 if direction == "LR" else 1
     for item in sorted(items, key=lambda it: (it[2], it[3])):
-        if groups and groups[-1][0][2] == item[2] \
-                and abs(groups[-1][0][3] - item[3]) <= 1.0:
-            groups[-1].append(item)
+        placed_in = None
+        for grp in reversed(groups):
+            if grp[0][2] != item[2]:
+                break
+            diff = abs(grp[0][3] - item[3])
+            if diff <= 1.0:
+                placed_in = grp
+                break
+            if diff > corridor_tol:
+                break
+            if (corridor_tol > 1.0
+                    and item[2] == main_axis_idx
+                    and item[7] is None
+                    and all(g[7] is None for g in grp)
+                    and any(min(item[5], g[5]) - max(item[4], g[4]) > EDGE_OVERLAP_MIN
+                            for g in grp)):
+                placed_in = grp
+                break
+        if placed_in is not None:
+            placed_in.append(item)
         else:
             groups.append([item])
 
+    # 将同轴共线段组按交叉轴区间连通分量拆分子组：互不重叠的左右/上下分支各自独立占满通道宽度，
+    # 避免对称 4 路扇出（左 2 支 + 右 2 支）被强行挤成 4 条窄轨道。
+    split_groups: list[list] = []
+    for grp in groups:
+        if len(grp) < 2:
+            continue
+        ordered_g = sorted(grp, key=lambda it: (it[4], it[5], it[0]))
+        cur_cluster = [ordered_g[0]]
+        cur_hi = ordered_g[0][5]
+        for item in ordered_g[1:]:
+            if item[4] < cur_hi - 0.5:
+                cur_cluster.append(item)
+                if item[5] > cur_hi:
+                    cur_hi = item[5]
+            else:
+                if len(cur_cluster) >= 2:
+                    split_groups.append(cur_cluster)
+                cur_cluster = [item]
+                cur_hi = item[5]
+        if len(cur_cluster) >= 2:
+            split_groups.append(cur_cluster)
+
     corridors = _corridors(placed, direction)
-    # 全部段的当前占位，按轴分。挪一段就更新它 —— “别把线挪到另一条线头上”
-    # 靠的就是这张全图（而不是单个组）的表。
     occupancy: dict[tuple[int, int], tuple[int, float, float, float]] = {
         (item[0], item[1]): (item[2], item[3], item[4], item[5]) for item in items}
     shifts: dict[tuple[int, int], tuple[int, float]] = {}
-    for group in groups:
+    for group in split_groups:
         lanes: list[list[tuple[float, float]]] = []
-        for item in sorted(group, key=lambda it: (it[4], it[5], it[0])):
-            for lane_no, taken in enumerate(lanes):
-                # 只是**端点相接**不算重叠（共用拐点的两段本来就这样）。
-                if all(item[5] <= low + 0.5 or item[4] >= high - 0.5
-                       for low, high in taken):
-                    taken.append((item[4], item[5]))
-                    item[6] = lane_no
+        # 当通道内共线段总数不多且空档放得下时，给每条段独立轨道再由 `_order_channel_lanes`
+        # 求全局零交叉排布，避免区间着色把虽不重叠却带有相反嵌套约束的两条边合并到同一轨道。
+        windows = [_lane_window(it, placed, direction, corridors) for it in group]
+        valid_windows = [w for w in windows if w is not None]
+        if valid_windows:
+            shared_lo = max(w[0] for w in valid_windows)
+            shared_hi = min(w[1] for w in valid_windows)
+            shared_win = (shared_lo, shared_hi) if shared_lo <= shared_hi else valid_windows[0]
+        else:
+            shared_win = None
+        can_individual = (
+            2 <= len(group) <= 6
+            and (shared_win is None
+                 or shared_win[1] - shared_win[0] >= LANE_STEP_MIN * (len(group) - 1))
+        )
+        # 检查是否确实存在至少一对重叠（无任何重叠则整组不需要错开）
+        has_any_overlap = False
+        ordered_group = sorted(group, key=lambda it: (it[4], it[5], it[0]))
+        for idx_a in range(len(ordered_group)):
+            for idx_b in range(idx_a + 1, len(ordered_group)):
+                if ordered_group[idx_b][4] < ordered_group[idx_a][5] - 0.5:
+                    has_any_overlap = True
                     break
-            else:
-                item[6] = len(lanes)
+            if has_any_overlap:
+                break
+        if not has_any_overlap:
+            continue
+
+        if can_individual:
+            for lane_no, item in enumerate(ordered_group):
+                item[6] = lane_no
                 lanes.append([(item[4], item[5])])
+        else:
+            for item in ordered_group:
+                for lane_no, taken in enumerate(lanes):
+                    if all(item[5] <= low + 0.5 or item[4] >= high - 0.5
+                           for low, high in taken):
+                        taken.append((item[4], item[5]))
+                        item[6] = lane_no
+                        break
+                else:
+                    item[6] = len(lanes)
+                    lanes.append([(item[4], item[5])])
         if len(lanes) < 2:
-            continue                             # 这一条线上没有要错开的
-        center = group[0][3]
-        window = _lane_window(group[0], placed, direction, corridors)
-        step = WRAP_LANE_STEP
-        if window is not None:
-            room = window[1] - window[0]
-            if room != math.inf:
-                step = max(LANE_STEP_MIN, min(step, room / (len(lanes) + 1)))
-        placed_here: list[float] = [center]
+            continue
+
+        k = len(lanes)
+        lane_items: list[list[list]] = [[] for _ in range(k)]
         for item in group:
-            lane_no = item[6]
-            if lane_no == 0:
-                continue                         # 第 0 道留在原地
-            own = _lane_window(item, placed, direction, corridors)
-            if own is None:
-                continue                         # 自己没地方挪（不是“没有约束”）
-            room = own[1] - own[0]
-            step_here = step if room == math.inf else max(
-                LANE_STEP_MIN, min(step, room / (len(lanes) + 1)))
+            lane_items[item[6]].append(item)
 
-            def ok(target, _item=item):
-                """`(可用?, 离本组其它落点多远)` —— 窗口在外面已经夹过了。
-                两件事：离**本组**已定的落点够远；不压在**别的边**的某段上。"""
-                gap = min((abs(target - other) for other in placed_here), default=math.inf)
-                if gap < LANE_STEP_MIN:
-                    return False, gap
-                axis, low, high = _item[2], _item[4], _item[5]
-                for (other_ei, _si), spot in occupancy.items():
-                    if other_ei == _item[0] or spot[0] != axis:
-                        continue
-                    if abs(spot[1] - target) > 0.75:
-                        continue
-                    if min(high, spot[3]) - max(low, spot[2]) > EDGE_OVERLAP_MIN:
+        center = (min(it[3] for it in group) + max(it[3] for it in group)) / 2.0
+
+        step = WRAP_LANE_STEP
+        if shared_win is not None:
+            room = shared_win[1] - shared_win[0]
+            if room != math.inf:
+                # 空间允许时优先保持 ≥24px 平行线可读间距，再逐级压缩至 LANE_STEP_MIN
+                ideal = room / max(k - 1, 1) if k > 1 else room
+                step = max(LANE_STEP_MIN, min(step, ideal))
+
+        # 无交叉最优轨道序：order[slot_idx] = lane_no（slot 0 坐标最小，slot k-1 坐标最大）
+        lane_order = _order_channel_lanes(lane_items, routed)
+
+        # 生成 K 条围绕中线对称、严格递增的目标轨道坐标
+        raw_tracks = [center + (slot - (k - 1) / 2.0) * step for slot in range(k)]
+        if shared_win is not None:
+            lo_w, hi_w = shared_win
+            if raw_tracks[0] < lo_w:
+                shift_w = lo_w - raw_tracks[0]
+                raw_tracks = [t + shift_w for t in raw_tracks]
+            if raw_tracks[-1] > hi_w:
+                shift_w = raw_tracks[-1] - hi_w
+                raw_tracks = [t - shift_w for t in raw_tracks]
+            raw_tracks = [min(max(t, lo_w), hi_w) for t in raw_tracks]
+            # 若被压在一起且窗口放得下，均分整个可用窗口
+            if k > 1 and hi_w - lo_w >= LANE_STEP_MIN * (k - 1) and (raw_tracks[-1] - raw_tracks[0]) < LANE_STEP_MIN * (k - 1) - 0.1:
+                span_step = (hi_w - lo_w) / (k - 1)
+                raw_tracks = [lo_w + slot * span_step for slot in range(k)]
+
+        # 先从 occupancy 中移除本组条目，避免本组初始重合位置误挡对称新轨道
+        for item in group:
+            occupancy.pop((item[0], item[1]), None)
+
+        placed_here: list[float] = []
+        for slot, lane_no in enumerate(lane_order):
+            desired = round(raw_tracks[slot], 2)
+            for item in lane_items[lane_no]:
+                own = _lane_window(item, placed, direction, corridors)
+                if own is None:
+                    occupancy[(item[0], item[1])] = (item[2], item[3], item[4], item[5])
+                    continue
+                room = own[1] - own[0]
+                step_here = step if room == math.inf else max(
+                    LANE_STEP_MIN, min(step, room / max(k, 1)))
+
+                def ok(target, _item=item, _placed=placed_here):
+                    gap = min((abs(target - other) for other in _placed), default=math.inf)
+                    if gap < LANE_STEP_MIN - 0.1:
                         return False, gap
-                return True, gap
+                    axis, low, high = _item[2], _item[4], _item[5]
+                    for (other_ei, _si), spot in occupancy.items():
+                        if other_ei == _item[0] or spot[0] != axis:
+                            continue
+                        if abs(spot[1] - target) > 0.75:
+                            continue
+                        if min(high, spot[3]) - max(low, spot[2]) > EDGE_OVERLAP_MIN:
+                            return False, gap
+                    return True, gap
 
-            target = _pick_lane(center, lane_no, step_here, own, ok)
-            placed_here.append(target)
-            occupancy[(item[0], item[1])] = (item[2], target, item[4], item[5])
-            shifts[(item[0], item[1])] = (item[2], round(target - center, 2))
+                clamped_desired = min(max(desired, own[0]), own[1])
+                accepted, _gap = ok(clamped_desired)
+                if accepted:
+                    target = clamped_desired
+                else:
+                    target = _pick_lane(clamped_desired, slot + 1, step_here, own, ok)
+                occupancy[(item[0], item[1])] = (item[2], target, item[4], item[5])
+                delta = round(target - item[3], 2)
+                if abs(delta) > 0.05:
+                    shifts[(item[0], item[1])] = (item[2], delta)
+            if lane_items[lane_no]:
+                last_item = lane_items[lane_no][0]
+                placed_here.append(occupancy[(last_item[0], last_item[1])][1])
 
     if not shifts:
         return 0
 
-    # 一个拐点可能同时是「要挪的竖段」和「要挪的横段」的端点 —— 两条轴互不干扰，
-    # 所以这里按**轴**记冲突，而不是按点。（只按点记会把这种合法的两个方向当成冲突，
-    # 02-flow 的收尾就是因此没挪成。）
     touched: dict[int, dict[int, dict[int, float]]] = {}
     for (ei, si), (axis, delta) in sorted(shifts.items()):
         edge_points = touched.setdefault(ei, {})
@@ -1941,7 +2821,7 @@ def _spread_lanes(routed: list[dict], placed: dict[str, Placed],
                 conflict = True
                 break
         if conflict:
-            continue                             # 共用拐点且同为这一根轴：跳过这一段
+            continue
         edge_points.setdefault(si, {})[axis] = delta
 
     moved = 0
@@ -1996,8 +2876,9 @@ def _anchor_slots(resolved: list, placed: dict[str, Placed],
     starts: dict[str, list] = {}
     ends: dict[str, list] = {}
     for idx, chain in resolved:
-        starts.setdefault(chain[0], []).append((idx, chain[-1]))
-        ends.setdefault(chain[-1], []).append((idx, chain[0]))
+        # 按紧邻的下一站/上一站（含虚节点）排序，与层内零反序排布保持一致
+        starts.setdefault(chain[0], []).append((idx, chain[1]))
+        ends.setdefault(chain[-1], []).append((idx, chain[-2]))
     return (_slots(starts, placed, direction), _slots(ends, placed, direction))
 
 
@@ -2145,28 +3026,9 @@ def _sample_points(a: list[float], b: list[float], step: float = 2.0):
             for i in range(count + 1)]
 
 
-def _segment_hits_box(a: list[float], b: list[float], p: Placed,
-                      pad: float = 0.0) -> bool:
-    if not _segment_may_hit_box(a, b, p, pad):
-        return False            # 精确否定：这一步不改结果，只省掉几百个采样点
-    left, top = p.x - pad, p.y - pad
-    right, bottom = p.x + p.width + pad, p.y + p.height + pad
-    return any(left <= x <= right and top <= y <= bottom
-               for x, y in _sample_points(a, b))
-
-
-def _segment_may_hit_box(a: list[float], b: list[float], p: Placed,
-                         pad: float = 0.0) -> bool:
-    """纯加速用的**精确**排除测试（slab 法），不是第二个判据。
-
-    它只做"提前否定"：说"不可能相交"时，采样版也一定找不到落进盒子的点
-    （线段与矩形不相交 ⇒ 线段上的任何点都不在矩形内），所以 `_segment_hits_box`
-    的结果一个字都不会变。说"可能"时仍旧走采样 —— **采样是权威口径**，
-    绕行、校验、测试都用它，这里绝不另立一套几何判据（同一件几何算两遍必然漂移）。
-
-    为什么要它：采样间距 2px，一条 900px 的弦会采出 452 个点，再对每个节点
-    逐点做包含判断 —— 环内排序要跑几十个候选，光这一项就把搜索拖到 100ms。
-    """
+def _segment_slab_interval(a: list[float], b: list[float], p: Placed,
+                           pad: float = 0.0) -> tuple[float, float] | None:
+    """精确 slab 法求出线段落在扩张矩形内的参数区间 `[low, high]`，不相交返回 None。"""
     left, top = p.x - pad, p.y - pad
     right, bottom = p.x + p.width + pad, p.y + p.height + pad
     low, high = 0.0, 1.0
@@ -2175,7 +3037,7 @@ def _segment_may_hit_box(a: list[float], b: list[float], p: Placed,
             (b[1] - a[1], a[1], top, bottom)):
         if abs(delta) < 1e-12:
             if start < lo_bound or start > hi_bound:
-                return False        # 与这条板平行，且落在板外
+                return None        # 与这条板平行，且落在板外
             continue
         enter = (lo_bound - start) / delta
         leave = (hi_bound - start) / delta
@@ -2184,8 +3046,38 @@ def _segment_may_hit_box(a: list[float], b: list[float], p: Placed,
         low = max(low, enter)
         high = min(high, leave)
         if low > high:
-            return False
-    return True
+            return None
+    return (low, high)
+
+
+def _segment_hits_box(a: list[float], b: list[float], p: Placed,
+                      pad: float = 0.0) -> bool:
+    interval = _segment_slab_interval(a, b, p, pad)
+    if interval is None:
+        return False            # 精确否定：不分配采样点
+    # 只检查落在 slab 命中区间 `[low, high]` 内的采样下标，与全量 `_sample_points`
+    # 数学上完全等价，但在 3000px 长线段上从 O(L) 降到 O(1)，且零列表分配。
+    low, high = interval
+    span = math.dist(a, b)
+    count = math.ceil(span / 2.0) + 1
+    i_lo = max(0, math.floor(low * count) - 1)
+    i_hi = min(count, math.ceil(high * count) + 1)
+    left, top = p.x - pad, p.y - pad
+    right, bottom = p.x + p.width + pad, p.y + p.height + pad
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    for i in range(i_lo, i_hi + 1):
+        t = i / count
+        x = a[0] + dx * t
+        y = a[1] + dy * t
+        if left <= x <= right and top <= y <= bottom:
+            return True
+    return False
+
+
+def _segment_may_hit_box(a: list[float], b: list[float], p: Placed,
+                         pad: float = 0.0) -> bool:
+    """纯加速用的**精确**排除测试（slab 法），不是第二个判据。"""
+    return _segment_slab_interval(a, b, p, pad) is not None
 
 
 def _visible_nodes(placed: dict, exclude: set[str]):
@@ -2558,7 +3450,8 @@ def _path_rank(pts: list, tier: int) -> tuple:
             corners, round(deviation, 2), round(length / span, 3))
 
 
-def _align_spine(placed: dict, edges: list, direction: str) -> int:
+def _align_spine(placed: dict, edges: list, direction: str,
+                 groups_of: dict[str, str] | None = None) -> int:
     """把主轴上的链**拉直** —— 治「竖着那半段中心点对不上」。
 
     实测（一份竖版流程，13 节点）：主轴中心从 `build` 的 422 漂到 `profile` 的 362，
@@ -2701,9 +3594,10 @@ def _align_spine(placed: dict, edges: list, direction: str) -> int:
             # 所以 route_edges 之外的布局结果也能看到新位置）。
             placed[nid] = (replace(node, x=target - node.width / 2) if direction == "TB"
                            else replace(node, y=target - node.height / 2))
-            if not rank_gaps_ok(placed[nid].rank):
+            if not rank_gaps_ok(placed[nid].rank) or (
+                    groups_of and not _group_envelopes_clean(placed, groups_of)):
                 for key, old_value in touched.items():
-                    placed[key] = old_value     # 回滚：宁可歪着，不要叠
+                    placed[key] = old_value     # 回滚：宁可歪着，不要叠或破坏分组
                 continue
             changed += 1
             moved += 1
@@ -2740,6 +3634,334 @@ def _group_envelopes_clean(placed: dict[str, Placed], groups_of: dict[str, str])
                     or ay1 + REGION_MIN_GAP <= by0 or by1 + REGION_MIN_GAP <= ay0):
                 return False
     return True
+
+
+def _brandes_kopf_align(placed: dict[str, Placed], order: dict[int, list[str]],
+                        segments_edges: list[dict], direction: str,
+                        node_sep: float, pinned_ids: set[str],
+                        groups_of: dict[str, str] | None = None,
+                        rank_segments: dict[int, int] | None = None,
+                        core_nodes: set[str] | None = None
+                        ) -> dict[str, Placed] | None:
+    """Brandes-Köpf 四向坐标对齐（UL / UR / DL / DR 中位数均衡），按折段独立紧凑对齐。
+
+    相比逐层独立居中的朴素坐标分配：
+    - 把同一条纵向/横向链（含长边虚节点与主干核心路径）拉成笔直的“块”（block）；
+    - 用 Type-1 内段冲突检测避免非内段把长边拉歪；
+    - 四向各做一次块图两遍紧致化，再向最窄对齐版靠拢取中位数，兼顾对称与紧凑；
+    - 存在 `pin` 节点或破坏分组包围盒时安全放弃（返回 None）。
+    """
+    if pinned_ids or not placed:
+        return None
+
+    def cross_size(nid: str) -> float:
+        p = placed[nid]
+        return p.height if direction == "LR" else p.width
+
+    def is_dummy(nid: str) -> bool:
+        return nid.startswith(DUMMY_PREFIX)
+
+    def sep_between(u: str, v: str) -> float:
+        gap = (DUMMY_SEPARATION if (is_dummy(u) or is_dummy(v))
+               else node_sep)
+        return cross_size(u) / 2.0 + gap + cross_size(v) / 2.0
+
+    # 按折段分桶处理，确保多阶段折栏时各栏独立对齐而不互相牵扯
+    seg_of_rank = rank_segments or {r: 0 for r in order}
+    ranks_by_seg: dict[int, list[int]] = {}
+    for r in sorted(order):
+        layer = [n for n in order[r] if n in placed]
+        if layer:
+            ranks_by_seg.setdefault(seg_of_rank.get(r, 0), []).append(r)
+
+    if not ranks_by_seg:
+        return None
+
+    new_placed = dict(placed)
+    seg_ids = sorted(ranks_by_seg)
+
+    for seg in seg_ids:
+        seg_ranks = ranks_by_seg[seg]
+        if len(seg_ranks) < 2:
+            continue
+        layering = [[n for n in order[r] if n in placed] for r in seg_ranks]
+        seg_nodes = {n for layer in layering for n in layer}
+        pos_in_layer: dict[str, int] = {}
+        rank_idx: dict[str, int] = {}
+        for li, layer in enumerate(layering):
+            for pi, n in enumerate(layer):
+                pos_in_layer[n] = pi
+                rank_idx[n] = li
+
+        # 仅取段内相邻层边（Brandes-Köpf 前提）
+        preds: dict[str, list[str]] = {n: [] for n in seg_nodes}
+        succs: dict[str, list[str]] = {n: [] for n in seg_nodes}
+        for e in segments_edges:
+            u, v = e["from"], e["to"]
+            if u in seg_nodes and v in seg_nodes and rank_idx[v] == rank_idx[u] + 1:
+                if u not in preds[v]:
+                    preds[v].append(u)
+                if v not in succs[u]:
+                    succs[u].append(v)
+
+        # 1) Type-1 冲突检测（非内段与 dummy-dummy 内段相交）
+        conflicts: set[tuple[str, str]] = set()
+
+        def _add_conflict(a: str, b: str) -> None:
+            conflicts.add((a, b) if a <= b else (b, a))
+
+        def _has_conflict(a: str, b: str) -> bool:
+            return ((a, b) if a <= b else (b, a)) in conflicts
+
+        for li in range(1, len(layering)):
+            prev_layer = layering[li - 1]
+            cur_layer = layering[li]
+            k0 = 0
+            scan_pos = 0
+            prev_len = len(prev_layer)
+            last_idx = len(cur_layer) - 1
+            for i, v in enumerate(cur_layer):
+                w = None
+                if is_dummy(v):
+                    for u in preds[v]:
+                        if is_dummy(u):
+                            w = u
+                            break
+                k1 = pos_in_layer[w] if w is not None else prev_len
+                if w is not None or i == last_idx:
+                    for scan_node in cur_layer[scan_pos:i + 1]:
+                        for u in preds[scan_node]:
+                            u_pos = pos_in_layer[u]
+                            if (u_pos < k0 or k1 < u_pos) and not (is_dummy(u) and is_dummy(scan_node)):
+                                _add_conflict(u, scan_node)
+                    scan_pos = i + 1
+                    k0 = k1
+
+        # 2) 四向对齐 + 块图两遍紧致化
+        xss: dict[str, dict[str, float]] = {}
+        for vert in ("u", "d"):
+            base_layers = layering if vert == "u" else list(reversed(layering))
+            nbr_map = preds if vert == "u" else succs
+            for horiz in ("l", "r"):
+                adj_layers = (base_layers if horiz == "l"
+                              else [list(reversed(l)) for l in base_layers])
+                # Vertical alignment
+                root: dict[str, str] = {}
+                align: dict[str, str] = {}
+                pos: dict[str, int] = {}
+                for layer in adj_layers:
+                    for pi, v in enumerate(layer):
+                        root[v] = v
+                        align[v] = v
+                        pos[v] = pi
+
+                for layer in adj_layers:
+                    prev_idx = -1
+                    already_aligned = -1
+                    has_shifted = False
+                    mod_layer = layer
+                    if core_nodes:
+                        c_idx = next((idx for idx, n in enumerate(layer) if n in core_nodes), -1)
+                        if c_idx > 0:
+                            mod_layer = [layer[c_idx]] + layer[:c_idx] + layer[c_idx + 1:]
+                            has_shifted = True
+                    for v in mod_layer:
+                        ws_raw = nbr_map.get(v) or []
+                        if not ws_raw:
+                            continue
+                        if core_nodes and v in core_nodes:
+                            core_ws = [w for w in ws_raw if w in core_nodes]
+                            if core_ws:
+                                ws_raw = core_ws
+                        ws = sorted(ws_raw, key=lambda w: pos[w])
+                        m = len(ws)
+                        lo_i = (m - 1) // 2
+                        hi_i = m // 2
+                        for idx_w in range(lo_i, hi_i + 1):
+                            w = ws[idx_w]
+                            pw = pos[w]
+                            if (align[v] == v and prev_idx < pw
+                                    and pw != already_aligned
+                                    and not _has_conflict(v, w)):
+                                align[w] = v
+                                root[v] = root[w]
+                                align[v] = root[v]
+                                prev_idx = pw
+                                if has_shifted:
+                                    prev_idx = -1
+                                    already_aligned = pw
+                                    has_shifted = False
+
+                # Horizontal compaction via block DAG (2 passes)
+                block_nodes: set[str] = set()
+                block_out: dict[str, dict[str, float]] = {}
+                block_in: dict[str, dict[str, float]] = {}
+                for layer in adj_layers:
+                    prev_u: str | None = None
+                    for v in layer:
+                        vr = root[v]
+                        block_nodes.add(vr)
+                        block_out.setdefault(vr, {})
+                        block_in.setdefault(vr, {})
+                        if prev_u is not None:
+                            ur = root[prev_u]
+                            if ur != vr:
+                                w_sep = sep_between(prev_u, v)
+                                prev_w = block_out[ur].get(vr, 0.0)
+                                if w_sep > prev_w:
+                                    block_out[ur][vr] = w_sep
+                                    block_in[vr][ur] = w_sep
+                        prev_u = v
+
+                # Pass 1: smallest feasible coordinates (topological from predecessors)
+                xs: dict[str, float] = {}
+                visited_p1: set[str] = set()
+                in_stack: set[str] = set()
+                stack_p1: list[tuple[str, bool]] = [(bn, False) for bn in sorted(block_nodes)]
+                while stack_p1:
+                    elem, done = stack_p1.pop()
+                    if done:
+                        in_stack.discard(elem)
+                        best_x = 0.0
+                        for pr, w_sep in block_in[elem].items():
+                            if pr in xs:
+                                best_x = max(best_x, xs[pr] + w_sep)
+                        xs[elem] = best_x
+                        continue
+                    if elem in visited_p1:
+                        continue
+                    visited_p1.add(elem)
+                    in_stack.add(elem)
+                    stack_p1.append((elem, True))
+                    for pr in block_in[elem]:
+                        if pr not in visited_p1 and pr not in in_stack:
+                            stack_p1.append((pr, False))
+
+                # Pass 2: pull blocks toward successors without violating separation
+                visited_p2: set[str] = set()
+                in_stack2: set[str] = set()
+                stack_p2: list[tuple[str, bool]] = [(bn, False) for bn in sorted(block_nodes)]
+                while stack_p2:
+                    elem, done = stack_p2.pop()
+                    if done:
+                        in_stack2.discard(elem)
+                        if block_out[elem]:
+                            hi_x = math.inf
+                            for sc, w_sep in block_out[elem].items():
+                                if sc in xs:
+                                    hi_x = min(hi_x, xs[sc] - w_sep)
+                            if hi_x != math.inf:
+                                xs[elem] = max(xs.get(elem, 0.0), hi_x)
+                        continue
+                    if elem in visited_p2:
+                        continue
+                    visited_p2.add(elem)
+                    in_stack2.add(elem)
+                    stack_p2.append((elem, True))
+                    for sc in block_out[elem]:
+                        if sc not in visited_p2 and sc not in in_stack2:
+                            stack_p2.append((sc, False))
+
+                node_xs = {v: (-xs[root[v]] if horiz == "r" else xs[root[v]])
+                           for v in seg_nodes}
+                xss[vert + horiz] = node_xs
+
+        # 3) 对齐到最窄布局并取四向中位数
+        def _span_of(pos_map: dict[str, float]) -> float:
+            lo = min(pos_map[v] - cross_size(v) / 2.0 for v in seg_nodes)
+            hi = max(pos_map[v] + cross_size(v) / 2.0 for v in seg_nodes)
+            return hi - lo
+
+        smallest = min(xss.values(), key=_span_of)
+        s_min = min(smallest.values())
+        s_max = max(smallest.values())
+        for key, pos_map in list(xss.items()):
+            if pos_map is smallest:
+                continue
+            delta = (s_min - min(pos_map.values()) if key.endswith("l")
+                     else s_max - max(pos_map.values()))
+            if abs(delta) > 1e-6:
+                xss[key] = {v: x + delta for v, x in pos_map.items()}
+
+        balanced: dict[str, float] = {}
+        for v in seg_nodes:
+            vals = sorted(xss[k][v] for k in ("ul", "ur", "dl", "dr"))
+            balanced[v] = (vals[1] + vals[2]) / 2.0
+
+        # 校验每层内相邻节点严格保持原相对序与最小间隙，且不把该栏拉宽超过 18%
+        valid_seg = True
+        for layer in layering:
+            reals = [n for n in layer if not is_dummy(n)]
+            for a, b in zip(reals, reals[1:]):
+                gap = (balanced[b] - cross_size(b) / 2.0) - (balanced[a] + cross_size(a) / 2.0)
+                if gap < min(NODE_CLEARANCE, node_sep * 0.75) - 0.5:
+                    valid_seg = False
+                    break
+            if not valid_seg:
+                break
+        if not valid_seg:
+            return None
+
+        # 保持该段原有的左/上边缘起点，避免整图无谓漂移；若 BK 使该栏宽膨胀 > 18% 则保留原紧致坐标
+        orig_reals = [n for n in seg_nodes if not is_dummy(n)]
+        if not orig_reals:
+            continue
+        orig_min = min((placed[n].x if direction == "TB" else placed[n].y) for n in orig_reals)
+        orig_max = max(((placed[n].x + placed[n].width) if direction == "TB"
+                        else (placed[n].y + placed[n].height)) for n in orig_reals)
+        bk_min = min(balanced[n] - cross_size(n) / 2.0 for n in orig_reals)
+        bk_max = max(balanced[n] + cross_size(n) / 2.0 for n in orig_reals)
+        orig_span = max(1.0, orig_max - orig_min)
+        if (bk_max - bk_min) > orig_span * 1.18 + 40.0:
+            continue
+        shift = orig_min - bk_min
+        for n in seg_nodes:
+            p = placed[n]
+            c = balanced[n] + shift
+            if direction == "TB":
+                new_placed[n] = replace(p, x=round(c - p.width / 2.0, 2))
+            else:
+                new_placed[n] = replace(p, y=round(c - p.height / 2.0, 2))
+
+    # 多折栏时按新宽度重排各栏横向间距，确保栏间空档与区域框不重叠
+    if len(seg_ids) > 1:
+        seg_bounds: dict[int, list[float]] = {}
+        seg_pad_lo: dict[int, float] = {}
+        seg_pad_hi: dict[int, float] = {}
+        for seg in seg_ids:
+            for r in ranks_by_seg[seg]:
+                for n in order[r]:
+                    if n not in new_placed or is_dummy(n):
+                        continue
+                    p = new_placed[n]
+                    if groups_of and n in groups_of:
+                        seg_pad_lo[seg] = max(
+                            seg_pad_lo.get(seg, 0.0),
+                            REGION_PAD if direction == "TB" else (REGION_PAD + REGION_HEAD + 24.0))
+                        seg_pad_hi[seg] = max(seg_pad_hi.get(seg, 0.0), REGION_PAD)
+                    lo, hi = ((p.x, p.x + p.width) if direction == "TB"
+                              else (p.y, p.y + p.height))
+                    slot = seg_bounds.setdefault(seg, [lo, hi])
+                    slot[0], slot[1] = min(slot[0], lo), max(slot[1], hi)
+        if all(seg in seg_bounds for seg in seg_ids):
+            prev_hi = seg_bounds[seg_ids[0]][1] + seg_pad_hi.get(seg_ids[0], 0.0)
+            for seg in seg_ids[1:]:
+                want_lo = prev_hi + WRAP_SEGMENT_GAP + seg_pad_lo.get(seg, 0.0)
+                dx = want_lo - seg_bounds[seg][0]
+                if abs(dx) > 0.1:
+                    for r in ranks_by_seg[seg]:
+                        for n in order[r]:
+                            if n in new_placed:
+                                p = new_placed[n]
+                                new_placed[n] = (
+                                    replace(p, x=round(p.x + dx, 2)) if direction == "TB"
+                                    else replace(p, y=round(p.y + dx, 2))
+                                )
+                prev_hi = seg_bounds[seg][1] + dx + seg_pad_hi.get(seg, 0.0)
+
+    if groups_of and not _group_envelopes_clean(new_placed, groups_of):
+        return None
+    return new_placed
 
 
 def _balance_barycenters(placed: dict[str, Placed], edges: list,
@@ -3276,67 +4498,91 @@ def _lane_candidates(a: list[float], b: list[float], placed: dict,
     return out
 
 
-def straighten(pts: list, placed: dict, exclude: set[str],
-               orthogonals: list | None = None,
-               endpoints: tuple[str, str] = ("", "")) -> list[list[float]]:
-    """把一条边**能直就直、要弯就最小弯**。
-
-    为什么必须有这一遍：跨层的边在分层算法里是被**虚节点**牵着走的 —— 虚节点的 x
-    由「层内排序（减少交叉）」决定，它不管这条边离首尾两点的直线差多远。于是一条
-    跨 7 层的边会在每一层的车道上各横移一次：实测偏离直线 **324px**、六个折点；
-    而它真正需要做的，只是让开、直着走、再回来（三个折点）。
-
-    候选四类（各自带档位，见 `_path_rank`）：
-      ① 首尾直线（两点）
-      ② 把直线交给 `avoid_nodes`：小幅推开 / 绕盒子走 —— 推得太远就不算「小动作」，
-         直接降到第 3 档（那种 V 形实测比贴着走更乱）
-      ③ 贴车道：绕过挡路的**整列**节点
-      ④ 原路径（虚节点车道）
-    先用「不许穿节点」过滤，再按档位与折点数挑。**不会让任何一条边新穿过节点**：
-    穿节点的候选直接出局，而那条判据只有一份实现（`nodes_hit_by_polyline`）。
-    """
+def _straighten_viable(pts: list, placed: dict, exclude: set[str],
+                       orthogonals: list | None = None,
+                       endpoints: tuple[str, str] = ("", ""),
+                       direction: str | None = None) -> list[tuple[int, list[list[float]]]]:
+    """收集一条边全部通过无撞节点、无穿自己校验的候选路径（供 `straighten` 与相交感知重选共用）。"""
     if len(pts) < 2:
-        return [[round(x, 2), round(y, 2)] for x, y in pts]
+        return [(0, [[round(x, 2), round(y, 2)] for x, y in pts])]
     straight = [list(pts[0]), list(pts[-1])]
     pushed = avoid_nodes(straight, placed, exclude)
     candidates: list[tuple[int, list]] = []
     # 档 0：**轴向**直线（同一行的两点）—— 既直又正交，最好
     if abs(straight[0][1] - straight[1][1]) < 0.5 or abs(straight[0][0] - straight[1][0]) < 0.5:
         candidates.append((0, straight))
-    # 档 1：正交路径（只走横竖段，拐点落在虚节点预留的行/列上）。
-    # 可以给多条（比如“原样”和“丢掉跨度外的行”两条），交给排序键挑。
+    # 档 1：正交路径（只走横竖段，拐点落在虚节点预留的行/列上）
     for orthogonal in (orthogonals or []):
         candidates.append((1, orthogonal))
-    # 档 2：小动作推开 / 贴着障碍走车道（两者都是轴对齐的）
+    # 档 2：小动作推开 / 贴着障碍走车道 / 逐个障碍让开
     candidates.append((2 if _max_deviation(pushed) <= SMALL_DODGE else 4, pushed))
     candidates += [(3, lane) for lane in _lane_candidates(straight[0], straight[1],
                                                           placed, exclude)]
-    # 档 2 的另一半：**逐个障碍让开**（越过它再继续）。和上一条同为“小动作”性质，
-    # 谁更优交给 `_path_rank` 按折点数与偏离量算。
     candidates += [(2, path) for path in _sidestep_candidates(
         straight[0], straight[1], placed, exclude)]
+    # 跨多层边追加「绕开中间所有层整体左右/上下外缘」的干净旁路候选，避免被迫从中间阶段腹地穿行
+    s_box = placed.get(endpoints[0])
+    d_box = placed.get(endpoints[1])
+    if s_box is not None and d_box is not None and abs(d_box.rank - s_box.rank) >= 2:
+        r_lo, r_hi = min(s_box.rank, d_box.rank), max(s_box.rank, d_box.rank)
+        between = [p for nid, p in _visible_nodes(placed, exclude)
+                   if r_lo < p.rank < r_hi]
+        if between:
+            a, b = straight[0], straight[1]
+            # 取整条跨度外侧 28px 的左右（TB）或上下（LR）纯旁路通道
+            if direction == "TB" or (direction is None and abs(b[1] - a[1]) >= abs(b[0] - a[0])):
+                outer_l = min(p.x for p in between) - NODE_CLEARANCE - 16.0
+                outer_r = max(p.x + p.width for p in between) + NODE_CLEARANCE + 16.0
+                y_out = a[1] + (EDGE_MIN + 4.0 if b[1] >= a[1] else -(EDGE_MIN + 4.0))
+                y_in = b[1] - (EDGE_MIN + 4.0 if b[1] >= a[1] else -(EDGE_MIN + 4.0))
+                for side_x in (outer_l, outer_r):
+                    candidates.append((3, [list(a), [a[0], y_out], [side_x, y_out],
+                                           [side_x, y_in], [b[0], y_in], list(b)]))
+            else:
+                outer_t = min(p.y for p in between) - NODE_CLEARANCE - 16.0
+                outer_b = max(p.y + p.height for p in between) + NODE_CLEARANCE + 16.0
+                x_out = a[0] + (EDGE_MIN + 4.0 if b[0] >= a[0] else -(EDGE_MIN + 4.0))
+                x_in = b[0] - (EDGE_MIN + 4.0 if b[0] >= a[0] else -(EDGE_MIN + 4.0))
+                for side_y in (outer_t, outer_b):
+                    candidates.append((3, [list(a), [x_out, a[1]], [x_out, side_y],
+                                           [x_in, side_y], [x_in, b[1]], list(b)]))
     # 档 4：斜的直线弦，档 5：原来的虚节点车道 —— 只在正交都不可行时才用
     candidates.append((4, straight))
     candidates.append((5, pts))
-    viable = []
+
+    viable: list[tuple[int, list[list[float]]]] = []
+    seen: set[tuple] = set()
     for tier, path in candidates:
         if nodes_hit_by_polyline(path, placed, exclude):
             continue
-        # **每个**候选都先简化一遍 —— 只简化最后选中的那个是不够的：
-        # 简化会挪动拐点，可能挪进节点，于是那一份不可用，而「不可用就退回未简化的」
-        # 会把带毛刺的原样留下（实测 A→D 就留了一段 3px，用例抓到的）。
         simple = _simplify_path(path)
         candidate = simple if not nodes_hit_by_polyline(simple, placed, exclude) else path
-        # 穿过自己两端节点的内部 → 直接不用这个候选（见 _crosses_own_nodes）
         if _crosses_own_nodes(candidate, placed, *endpoints):
             continue
-        viable.append((tier, candidate))
+        final = _with_port_stubs(candidate, placed, *endpoints)
+        if nodes_hit_by_polyline(final, placed, exclude):
+            continue
+        if _crosses_own_nodes(final, placed, *endpoints):
+            continue
+        rounded = [[round(x, 2), round(y, 2)] for x, y in final]
+        key = tuple((p[0], p[1]) for p in rounded)
+        if key not in seen:
+            seen.add(key)
+            viable.append((tier, rounded))
+    viable.sort(key=lambda item: _path_rank(item[1], item[0]))
+    return viable
+
+
+def straighten(pts: list, placed: dict, exclude: set[str],
+               orthogonals: list | None = None,
+               endpoints: tuple[str, str] = ("", "")) -> list[list[float]]:
+    """把一条边**能直就直、要弯就最小弯**。"""
+    if len(pts) < 2:
+        return [[round(x, 2), round(y, 2)] for x, y in pts]
+    viable = _straighten_viable(pts, placed, exclude, orthogonals=orthogonals, endpoints=endpoints)
     if not viable:
         return [[round(x, 2), round(y, 2)] for x, y in pts]
-
-    _tier, best = min(viable, key=lambda item: _path_rank(item[1], item[0]))
-    best = _with_port_stubs(best, placed, *endpoints)
-    return [[round(x, 2), round(y, 2)] for x, y in best]
+    return viable[0][1]
 
 
 def avoid_nodes(pts: list, placed: dict, exclude: set[str]) -> list[list[float]]:
@@ -3370,41 +4616,30 @@ def avoid_nodes(pts: list, placed: dict, exclude: set[str]) -> list[list[float]]
 
 # ── 主入口 ──────────────────────────────────────────────────
 def wrap_route(a: Placed, b: Placed, band: float, lane: float,
-               direction: str) -> list[list[float]]:
+               direction: str, end_offset: float = 0.0,
+               start_offset: float = 0.0) -> list[list[float]]:
     """跨段连线的走法：出源节点 → **先沿主轴绕到本层外缘之外** → 沿交叉轴进空档 →
-    沿主轴走到目标那一层 → 进目标。
-
-    五个坑，全是实测踩出来的：
-
-    1. **不能直连**。直连是从一栏的末尾斜拉到另一栏的开头，横穿两栏 ——
-       实测 `02-flow` 的 `scan → stage` 撞掉 2 个节点（`cache`、`gate`）。
-    2. **也不能顺着"出源节点后直接走交叉轴"**。TB 下这招碰巧能用（层是横排，
-       从源节点下方走出去天然是空的），**LR 下必撞** —— 层是竖列，源节点正下方
-       往往就站着同列的下一个节点。实测 `04-state` 的 `paid → refunding`
-       就这么撞上了 `cancelled`。
-    3. 所以第一步必须是**沿主轴**绕到本层外缘之外那条通道（`lane`），再拐。
-    4. 出入口的**面**不能写死。原先写死"底边中点进、上边中点出"，只在
-       "rank 一路往下"时才成立；02-flow 的 rank 轴是反的，于是出口开在背对通道的
-       那一面 —— 线从源节点的**盒子里面**穿了出去（图上就是线从框里冒出来）。
-       现在按**通道在节点的哪一侧**定面（和 `_port_faces` 一个道理）。
-    5. 入口那一面要**对着通道（band）**，不能对着上/下边 —— 否则最后一段是横着
-       **贴着目标的上边框**滑进去的（用户原话："会和边框融合，看着也难受"）。
-
-    `lane` 由调用方按源节点所在层的实际外缘算出（主轴方向）。
+    沿主轴走到目标那一层 → 进目标（支持源/目标多边错开出入口偏移）。
     """
     if direction == "TB":
-        # 出口朝着通道那一侧（通道在节点上方就从顶边出）
-        start = ([a.x + a.width / 2.0, a.y] if lane < a.y
-                 else [a.x + a.width / 2.0, a.y + a.height])
-        # 入口朝着 band 那一侧 —— 最后一段是**横**着进去，垂直于左右边
-        end = ([b.x, b.y + b.height / 2.0] if band < b.x + b.width / 2.0
-               else [b.x + b.width, b.y + b.height / 2.0])
+        sx = min(max(a.x + a.width / 2.0 + start_offset, a.x + PORT_SNAP_MARGIN),
+                 a.x + a.width - PORT_SNAP_MARGIN) if a.width > 2 * PORT_SNAP_MARGIN else (a.x + a.width / 2.0)
+        start = ([round(sx, 2), a.y] if lane < a.y
+                 else [round(sx, 2), a.y + a.height])
+        ey = min(max(b.y + b.height / 2.0 + end_offset, b.y + PORT_SNAP_MARGIN),
+                 b.y + b.height - PORT_SNAP_MARGIN) if b.height > 2 * PORT_SNAP_MARGIN else (b.y + b.height / 2.0)
+        end = ([b.x, round(ey, 2)] if band < b.x + b.width / 2.0
+               else [b.x + b.width, round(ey, 2)])
         pts = [start, [start[0], lane], [band, lane], [band, end[1]], end]
     else:
-        start = ([a.x, a.y + a.height / 2.0] if lane < a.x
-                 else [a.x + a.width, a.y + a.height / 2.0])
-        end = ([b.x + b.width / 2.0, b.y] if band < b.y + b.height / 2.0
-               else [b.x + b.width / 2.0, b.y + b.height])
+        sy = min(max(a.y + a.height / 2.0 + start_offset, a.y + PORT_SNAP_MARGIN),
+                 a.y + a.height - PORT_SNAP_MARGIN) if a.height > 2 * PORT_SNAP_MARGIN else (a.y + a.height / 2.0)
+        start = ([a.x, round(sy, 2)] if lane < a.x
+                 else [a.x + a.width, round(sy, 2)])
+        ex = min(max(b.x + b.width / 2.0 + end_offset, b.x + PORT_SNAP_MARGIN),
+                 b.x + b.width - PORT_SNAP_MARGIN) if b.width > 2 * PORT_SNAP_MARGIN else (b.x + b.width / 2.0)
+        end = ([round(ex, 2), b.y] if band < b.y + b.height / 2.0
+               else [round(ex, 2), b.y + b.height])
         pts = [start, [lane, start[1]], [lane, band], [end[0], band], end]
     # 各段宽度相同时，中间两个拐点会落在同一个位置 —— 那一段长度是 0，
     # 会被"最短连线"校验判成 0px。去掉重复点（保留首尾）。
@@ -3425,7 +4660,8 @@ NODE_GAP_STEP = 70.0      # 一次挪开的身位（默认 nodeSeparation 的量
 
 def _open_channels(placed: dict[str, Placed], node_ids: list[str],
                    dummy_ids: list[str], direction: str,
-                   finish) -> tuple[dict[str, Placed], list[dict]]:
+                   finish, groups_of: dict[str, str] | None = None
+                   ) -> tuple[dict[str, Placed], list[dict]]:
     """让路：把挡在**直线弦**上的节点在层内挪开一个身位，好让那条边能直着走。
 
     ## 为什么必须动布局，而不是继续加强路由
@@ -3510,6 +4746,8 @@ def _open_channels(placed: dict[str, Placed], node_ids: list[str],
                 cand_pre[nid] = dataclasses.replace(box, **{axis: getattr(box, axis) + sign * step})
                 if crowded(cand_pre, nid):
                     continue
+                if groups_of and not _group_envelopes_clean(cand_pre, groups_of):
+                    continue
                 cand_table, cand_routed = finish(cand_pre)
                 bends = sum(max(0, len(e["points"]) - 2) for e in cand_routed)
                 hits = sum(len(nodes_hit_by_polyline(e["points"], cand_table, {e["from"], e["to"]}))
@@ -3523,6 +4761,204 @@ def _open_channels(placed: dict[str, Placed], node_ids: list[str],
     # 收下过挪动就按最终那张表重算一次，保证**坐标与路径是同一套**。
     final_table, final_routed = finish(best_pre)
     return final_table, final_routed
+
+
+def _reserve_stage_corridors(spec: dict, placed: dict[str, Placed],
+                             boxes: dict[str, Box], direction: str,
+                             segments: dict[int, int], presentation=None) -> dict[str, Placed]:
+    """在每个折栏/折行内部，为相邻阶段分组之间预留足够的可视边框净空（支持 TB 与 LR、全部 preset）。
+
+    为什么不能只在 `preset != "fit"` 且未折段的 TB 里做：
+    默认模式下两个紧邻阶段仅隔着 `rankSeparation`（120px），扣掉上下各 28px 内边距和 36~56px 标题带后，
+    框体净空可能跌到 8px 甚至直接重叠；而在 LR 或多阶段折栏图里也同样需要按栏独立展开阶段间隙。
+    """
+    if len(spec.get("groups") or []) < 2:
+        return placed
+    ctx = P.resolve(presentation)
+    table = dict(placed)
+    # 按折段分桶，每段内部只推本段后续层，绝不影响相邻栏的顶部对齐
+    by_seg: dict[int, set[int]] = {}
+    for nid, p in table.items():
+        if not nid.startswith(DUMMY_PREFIX):
+            by_seg.setdefault(segments.get(p.rank, 0), set()).add(p.rank)
+
+    if ctx.preset != "fit":
+        rr = load_sibling("readable_routing")
+        base_gap = rr.region_clearance(ctx)
+        lane_step = rr.LINE_CLEARANCE
+    else:
+        # 与 readable_routing 的 80px 区域安全净空及 24px 平行线距对齐，默认模式也保证呼吸感
+        base_gap = 80.0
+        lane_step = 24.0
+
+    for seg, seg_ranks in sorted(by_seg.items()):
+        sorted_ranks = sorted(seg_ranks)
+        if len(sorted_ranks) < 2:
+            continue
+        for boundary in sorted_ranks[1:]:
+            regions = region_boxes(spec, table, boxes, presentation=ctx)
+            seg_regions = []
+            ranges: dict[str, tuple[int, int]] = {}
+            for r in regions:
+                m_ranks = [table[n].rank for n in r["members"] if n in table]
+                if m_ranks and all(segments.get(rk, 0) == seg for rk in m_ranks):
+                    seg_regions.append(r)
+                    ranges[r["id"]] = (min(m_ranks), max(m_ranks))
+            if len(seg_regions) < 2:
+                continue
+            lanes = 0
+            for edge in spec.get("edges", []):
+                a, b = table.get(edge["from"]), table.get(edge["to"])
+                if a is None or b is None:
+                    continue
+                if segments.get(a.rank, 0) != seg or segments.get(b.rank, 0) != seg:
+                    continue
+                if min(a.rank, b.rank) < boundary <= max(a.rank, b.rank):
+                    cross_diff = (abs((a.x + a.width / 2) - (b.x + b.width / 2))
+                                  if direction == "TB"
+                                  else abs((a.y + a.height / 2) - (b.y + b.height / 2)))
+                    if cross_diff > lane_step:
+                        lanes += 1
+            target = base_gap + min(max(lanes - 1, 0), 3) * lane_step
+            shift = 0.0
+            for upper in seg_regions:
+                if ranges[upper["id"]][1] >= boundary:
+                    continue
+                for lower in seg_regions:
+                    if ranges[lower["id"]][0] != boundary:
+                        continue
+                    if direction == "TB":
+                        if min(upper["x"] + upper["width"], lower["x"] + lower["width"]) <= max(upper["x"], lower["x"]):
+                            continue
+                        gap = lower["y"] - (upper["y"] + upper["height"])
+                    else:
+                        if min(upper["y"] + upper["height"], lower["y"] + lower["height"]) <= max(upper["y"], lower["y"]):
+                            continue
+                        gap = lower["x"] - (upper["x"] + upper["width"])
+                    shift = max(shift, target - gap)
+            if shift > 0.1:
+                if direction == "TB":
+                    table = {
+                        n: (replace(p, y=round(p.y + shift, 2))
+                            if segments.get(p.rank, 0) == seg and p.rank >= boundary else p)
+                        for n, p in table.items()
+                    }
+                else:
+                    table = {
+                        n: (replace(p, x=round(p.x + shift, 2))
+                            if segments.get(p.rank, 0) == seg and p.rank >= boundary else p)
+                        for n, p in table.items()
+                    }
+    return table
+
+
+# ── 时序图专用时间线布局（参与者横向展开 + 生命线竖直向下 + 消息按时间序逐行排列）──
+SEQ_HEADER_GAP = 54.0     # 参与者顶框底边到第一条消息箭头的距离
+SEQ_ROW_GAP = 64.0        # 相邻两条消息的行距（留足消息标签放在箭头上方）
+SEQ_SELF_LOOP_W = 58.0    # 自调用回路向右伸出的宽度（≥ EDGE_MIN）
+SEQ_SELF_LOOP_H = 34.0    # 自调用回路的竖直高度（≥ EDGE_MIN）
+SEQ_TAIL_GAP = 48.0       # 最后一条消息下方预留的生命线尾段长度
+
+
+def sequence_lifeline_bottom(placed: dict[str, Placed], edges: list[dict]) -> float:
+    """计算时序图所有生命线的统一底端 y 坐标（单一真相源，供各后端共用）。"""
+    actor_bottom = max((p.y + p.height for p in placed.values()), default=0.0)
+    msg_bottom = max(
+        (pt[1] for e in edges for pt in (e.get("points") or [])),
+        default=actor_bottom + SEQ_HEADER_GAP,
+    )
+    return round(max(actor_bottom + SEQ_HEADER_GAP + SEQ_TAIL_GAP, msg_bottom + SEQ_TAIL_GAP), 2)
+
+
+def sequence_layout(node_ids: list[str], boxes: dict[str, Any],
+                    edges: list[dict], params: dict[str, float] | None = None
+                    ) -> tuple[dict[str, Placed], dict[str, int],
+                               dict[int, list[str]], list[dict]]:
+    """原生时序图时间线布局。
+
+    1. 所有参与者（`nodes`）按声明顺序横向排布在顶部，相邻间距同时满足 `nodeSeparation`
+       与对应消息标签宽度，保证标签不挤压、不撞相邻生命线；
+    2. 每条消息（`edges`）按时间顺序独占一行水平箭头（自调用 `from == to` 画右侧 3 段正交回路），
+       天然零交叉、零穿框、零斜段。
+    """
+    live = [n for n in node_ids if n in boxes]
+    if not live:
+        return {}, {}, {}, []
+
+    p = dict(DEFAULT_PARAMS)
+    p.update(params or {})
+    base_gap = max(float(p.get("nodeSeparation", 120.0)), 80.0)
+    idx_of = {nid: i for i, nid in enumerate(live)}
+
+    # 相邻参与者中心距：先满足盒子宽 + base_gap，再根据跨这两列的实际消息标签宽度扩充
+    center_gaps = [
+        boxes[live[i - 1]].width / 2.0 + base_gap + boxes[live[i]].width / 2.0
+        for i in range(1, len(live))
+    ]
+    for e in edges:
+        u, v = e.get("from"), e.get("to")
+        if u not in idx_of or v not in idx_of:
+            continue
+        lbl = str(e.get("label") or "")
+        lbl_w = _tm.weighted_units(lbl) * _tm.FONT_DETAIL if lbl else 0.0
+        iu, iv = idx_of[u], idx_of[v]
+        if iu == iv:
+            if iu + 1 < len(live):
+                need = max(boxes[live[iu]].width / 2.0, SEQ_SELF_LOOP_W + lbl_w + 36.0) + boxes[live[iu + 1]].width / 2.0 + 36.0
+                if need > center_gaps[iu]:
+                    center_gaps[iu] = need
+            continue
+        lo, hi = (iu, iv) if iu < iv else (iv, iu)
+        span_now = sum(center_gaps[lo:hi])
+        need = lbl_w + 64.0
+        if need > span_now:
+            extra = (need - span_now) / (hi - lo)
+            for k in range(lo, hi):
+                center_gaps[k] += extra
+
+    max_h = max(boxes[n].height for n in live)
+    centers: dict[str, float] = {}
+    placed: dict[str, Placed] = {}
+    cx = boxes[live[0]].width / 2.0
+    for i, nid in enumerate(live):
+        if i > 0:
+            cx += center_gaps[i - 1]
+        b = boxes[nid]
+        centers[nid] = cx
+        y = (max_h - b.height) / 2.0
+        placed[nid] = Placed(
+            id=nid, x=round(cx - b.width / 2.0, 2), y=round(y, 2),
+            width=b.width, height=b.height, rank=0,
+        )
+
+    routed: list[dict] = []
+    cur_y = max_h + SEQ_HEADER_GAP
+    for index, e in enumerate(edges):
+        a, b = e.get("from"), e.get("to")
+        if a not in centers or b not in centers:
+            continue
+        if a == b:
+            x = round(centers[a], 2)
+            y0 = round(cur_y, 2)
+            y1 = round(cur_y + SEQ_SELF_LOOP_H, 2)
+            x_out = round(x + SEQ_SELF_LOOP_W, 2)
+            pts = [[x, y0], [x_out, y0], [x_out, y1], [x, y1]]
+            cur_y += SEQ_SELF_LOOP_H + SEQ_ROW_GAP
+        else:
+            y0 = round(cur_y, 2)
+            pts = [[round(centers[a], 2), y0], [round(centers[b], 2), y0]]
+            cur_y += SEQ_ROW_GAP
+        rec = {
+            "from": a, "to": b, "points": pts, "reversed": False,
+            "origin": index, "label": e.get("label"), "kind": e.get("kind"),
+        }
+        if e.get("id") is not None:
+            rec["id"] = e["id"]
+        routed.append(rec)
+
+    ranks = {nid: 0 for nid in live}
+    order = {0: list(live)}
+    return placed, ranks, order, routed
 
 
 def layout(spec: dict, boxes: dict[str, Box],
@@ -3542,6 +4978,18 @@ def layout(spec: dict, boxes: dict[str, Box],
               "kind": e.get("kind")} for e in (spec.get("edges") or [])]
     pins = {n["id"]: n["pin"] for n in nodes if n.get("pin")}
     explicit = {n["id"]: n["rank"] for n in nodes if n.get("rank") is not None}
+    groups_of = {node["id"]: node["group"] for node in nodes
+                 if isinstance(node, dict) and node.get("group")}
+
+    # 时序图走专用时间线布局（顶部参与者 + 竖直生命线 + 按时间序逐行排列水平消息）
+    if str(spec_type or "") == "sequence" and len(node_ids) >= 1:
+        placed, seq_ranks, seq_order, routed = sequence_layout(node_ids, boxes, edges, p)
+        if placed:
+            return LayoutResult(
+                direction="SEQUENCE", params=p, ranks=seq_ranks, order=seq_order,
+                placed=placed, edges=routed,
+                crossings=0, crossing_origins=[],
+                dummy_count=0, reversed_edges=[], pin_conflicts=[])
 
     # ── 策略分发：思维导图走**径向**（中心辐射），其余走分层 ──
     # 放在这里、在任何分层计算之前：径向不需要 rank / dummy / 层内排序那一整套，
@@ -3568,12 +5016,12 @@ def layout(spec: dict, boxes: dict[str, Box],
                 dummy_count=0, reversed_edges=[], pin_conflicts=[])
 
     dag, reversed_edges = break_cycles(node_ids, edges)
-    ranks = assign_ranks(node_ids, dag, explicit)
+    ranks = assign_ranks(node_ids, dag, explicit, groups_of=groups_of)
     ranks, pin_conflicts = apply_axis_pins(ranks, pins, direction, dag)
     ranks, segments, origins, dummy_ids = insert_dummies(ranks, dag)
 
     order, _ = order_layers(ranks, segments, node_ids + dummy_ids,
-                            p["barycenterRounds"])
+                            p["barycenterRounds"], groups_of=groups_of)
     order = apply_cross_axis_pins(order, ranks, pins, direction)
     # pin 会改动层内顺序，所以交叉数必须**在 pin 之后**重算 ——
     # 报一个 pin 之前的数，等于报告里的指标和实际的图对不上。
@@ -3584,18 +5032,13 @@ def layout(spec: dict, boxes: dict[str, Box],
     for n in dummy_ids:
         all_boxes.setdefault(n, Box(0.0, 0.0))
 
-    # 节点 → 区域（只喂给折段：折点要避开区域边界，见 assign_coordinates）
-    groups_of = {node["id"]: node["group"] for node in spec.get("nodes", [])
-                 if isinstance(node, dict) and node.get("group")}
     coords = assign_coordinates(order, all_boxes, direction,
                                 p["nodeSeparation"], p["rankSeparation"],
-                                groups_of=groups_of)
+                                groups_of=groups_of, edges=dag)
     placed = coords.placed
-    if P.resolve(presentation).preset != "fit" and direction == "TB" and not coords.bands:
-        # Reserve space between visible region envelopes before routing.
-        # Node gaps alone exclude the padding and title bands of both groups.
-        placed = load_sibling("readable_routing").reserve_region_corridors(
-            spec, placed, boxes, sys.modules[__name__], presentation)
+    if groups_of and len(spec.get("groups") or []) >= 2:
+        placed = _reserve_stage_corridors(
+            spec, placed, boxes, direction, coords.segments, presentation=presentation)
     raw_style = spec.get("style") if isinstance(spec, dict) else None
     edge_style = (raw_style.get("edges") if isinstance(raw_style, dict) else None) or "rounded"
     if edge_style not in ("rounded", "curved", "sharp", "straight"):
@@ -3603,13 +5046,8 @@ def layout(spec: dict, boxes: dict[str, Box],
     pinned_ids = set(pins)
 
     # 主轴拉直是一把双刃剑：它让主流程直着走，但也可能把某条边推到别的节点上。
-    # **多种都算，挑更干净的** —— 判据是「连线穿节点的处数 → 穿自己 → 贴边滑 → 斜段 → 折点数」。
+    # **多种都算，挑更干净的** —— 判据是「穿节点 → 穿自己 → 贴边滑 → 斜段 → 实际几何交叉 → 折点数」。
     def quality(routed_edges: list, table: dict) -> tuple:
-        """评价一次路由：穿节点 → 穿自己 → 贴边滑 → 斜段占比 → 总折点数。
-
-        在 `curved` / `straight` 模式下允许柔和弧线与直连，不惩罚斜段；
-        在正交模式（`rounded` / `sharp`）下保持严格零斜段优先，同分时选折点更少的版本。
-        """
         hit = sum(len(nodes_hit_by_polyline(e["points"], table, {e["from"], e["to"]}))
                   for e in routed_edges)
         own = sum(1 for e in routed_edges
@@ -3638,70 +5076,212 @@ def layout(spec: dict, boxes: dict[str, Box],
                     diagonal += length
         diag_ratio = (0.0 if edge_style in ("curved", "straight")
                       else (round(diagonal / total, 3) if total else 0.0))
+        gcross = len(geometric_crossing_pairs(routed_edges))
         bends = sum(max(0, len(e["points"]) - 2) for e in routed_edges)
-        return (hit, own, slide, diag_ratio, bends)
+        return (hit, own, slide, diag_ratio, gcross, bends)
+
+    # 识别主干核心路径节点（用于 Brandes-Köpf 优先拉直主线）
+    primary_nodes = {n["id"] for n in nodes if n.get("emphasis") == "primary"}
+
+    def _bands_for(table: dict[str, Placed]) -> tuple[float, ...]:
+        if not coords.bands:
+            return ()
+        extent: dict[int, list[float]] = {}
+        for nid, q in table.items():
+            if nid.startswith(DUMMY_PREFIX):
+                continue
+            seg = coords.segments.get(q.rank, 0)
+            in_grp = bool(groups_of and nid in groups_of)
+            pad_lo = (REGION_PAD if direction == "TB" else (REGION_PAD + REGION_HEAD + 12.0)) if in_grp else 0.0
+            pad_hi = REGION_PAD if in_grp else 0.0
+            lo, hi = ((q.x - pad_lo, q.x + q.width + pad_hi) if direction == "TB"
+                      else (q.y - pad_lo, q.y + q.height + pad_hi))
+            slot = extent.setdefault(seg, [lo, hi])
+            slot[0], slot[1] = min(slot[0], lo), max(slot[1], hi)
+        out_b = []
+        for k in range(1, max(coords.segments.values(), default=0) + 1):
+            if (k - 1) in extent and k in extent:
+                out_b.append(round((extent[k - 1][1] + extent[k][0]) / 2.0, 2))
+        return tuple(out_b)
+
+    shapes_of = {nid: getattr(b, "shape", None) for nid, b in boxes.items()
+                 if getattr(b, "shape", None)}
+
+    def _finalize_candidate(use_table: dict[str, Placed], routed: list[dict],
+                            use_cands: list[list[list[list[float]]]]
+                            ) -> tuple[dict[str, Placed], list[dict]]:
+        """对单套候选坐标完成跨栏绕行、车道错开、相交重选与平行边分离，用于终态公平比选。"""
+        local_bands = _bands_for(use_table)
+        if local_bands:
+            gaps_now = _rank_gaps(use_table, direction)
+            seg_max_rank: dict[int, int] = {}
+            for rk, sg in coords.segments.items():
+                seg_max_rank[sg] = max(seg_max_rank.get(sg, rk), rk)
+            cross_edges = []
+            for e in routed:
+                sa = coords.segments.get(use_table[e["from"]].rank) if e["from"] in use_table else None
+                sb = coords.segments.get(use_table[e["to"]].rank) if e["to"] in use_table else None
+                if sa is not None and sb is not None and sa != sb:
+                    cross_edges.append((sa, sb, e))
+            by_band: dict[int, list[tuple[int, int, dict]]] = {}
+            by_target: dict[str, list[tuple[int, int, dict]]] = {}
+            for item in cross_edges:
+                sa, sb, e = item
+                by_band.setdefault(min(sa, sb), []).append(item)
+                by_target.setdefault(e["to"], []).append(item)
+
+            def _wrap_sort_key(it: tuple[int, int, dict]) -> tuple[int, float, int]:
+                src_box = use_table[it[2]["from"]]
+                cross_pos = (src_box.x + src_box.width / 2.0) if direction == "TB" else (src_box.y + src_box.height / 2.0)
+                return (src_box.rank, -cross_pos, it[2].get("origin", 0))
+
+            end_offsets: dict[int, float] = {}
+            for tid, items_t in by_target.items():
+                if len(items_t) <= 1:
+                    continue
+                tb_box = use_table[tid]
+                face_len = tb_box.height if direction == "TB" else tb_box.width
+                avail = max(0.0, face_len - 2.0 * PORT_SNAP_MARGIN)
+                ordered_t = sorted(items_t, key=_wrap_sort_key)
+                for idx_t, (_sa, _sb, ed) in enumerate(ordered_t):
+                    frac = (idx_t + 0.5) / len(ordered_t) - 0.5
+                    end_offsets[id(ed)] = round(frac * min(avail, len(ordered_t) * 26.0), 2)
+
+            for band_idx, items_b in by_band.items():
+                band = local_bands[band_idx]
+                ordered_b = sorted(items_b, key=_wrap_sort_key)
+                count_b = len(ordered_b)
+                rank_peer_seen: dict[int, int] = {}
+                for idx_b, (sa, sb, e) in enumerate(ordered_b):
+                    pa = use_table[e["from"]]
+                    pb = use_table[e["to"]]
+                    peers = [q for q in use_table.values()
+                             if q.rank == pa.rank and not q.id.startswith(DUMMY_PREFIX)]
+                    peer_idx = rank_peer_seen.get(pa.rank, 0)
+                    rank_peer_seen[pa.rank] = peer_idx + 1
+                    extra_clear = (REGION_PAD + 18.0) if (groups_of and e["from"] in groups_of) else 30.0
+                    stagger = peer_idx * 22.0
+                    if sa < sb and pa.rank < seg_max_rank.get(sa, pa.rank) and pa.rank in gaps_now:
+                        lane = gaps_now[pa.rank]
+                    elif direction == "TB":
+                        far = max(q.y + q.height for q in peers) + extra_clear + stagger
+                        near = min(q.y for q in peers) - extra_clear - stagger
+                        lane = far if sa < sb else near
+                    else:
+                        far = max(q.x + q.width for q in peers) + extra_clear + stagger
+                        near = min(q.x for q in peers) - extra_clear - stagger
+                        lane = far if sa < sb else near
+                    offset = round((idx_b - (count_b - 1) / 2.0) * WRAP_LANE_STEP, 2)
+                    has_sibling_out = any(
+                        oe is not e and oe["from"] == e["from"]
+                        for oe in routed
+                    )
+                    s_off = 0.0
+                    if has_sibling_out:
+                        a_mid = (pa.x + pa.width / 2.0) if direction == "TB" else (pa.y + pa.height / 2.0)
+                        face_span = pa.width if direction == "TB" else pa.height
+                        s_off = round((0.25 if band >= a_mid else -0.25) * face_span, 2)
+                    e["points"] = wrap_route(
+                        pa, pb, round(band + offset, 2), round(lane, 2),
+                        direction, end_offset=end_offsets.get(id(e), 0.0),
+                        start_offset=s_off)
+
+        if edge_style in ("curved", "straight"):
+            _smooth_curved_edges(routed, use_table, direction, edge_style)
+        else:
+            _spread_lanes(routed, use_table, direction)
+            _resolve_remaining_crossings(routed, use_cands, use_table, direction)
+        _separate_parallel_edges(routed, use_table, direction, edge_style)
+        return use_table, routed
 
     def finish(table: dict[str, Placed]) -> tuple[dict[str, Placed], list[dict]]:
-        """从 `placed` 一路做到**成品**：选版 → 跨栏绕行 → 车道错开 / 曲线平滑。"""
+        """从 `placed` 一路做到**成品**：在终态几何上对主轴拉直、重心均衡与 Brandes-Köpf 做公平择优。"""
         plain_table = dict(table)
+        plain_cands: list[list[list[list[float]]]] = []
         plain_routed = route_edges(origins, segments, plain_table, direction,
-                                   set(reversed_edges), align=False)
+                                   set(reversed_edges), align=False, groups_of=groups_of,
+                                   candidate_out=plain_cands, shapes_of=shapes_of)
         aligned_table = dict(table)
+        aligned_cands: list[list[list[list[float]]]] = []
         aligned_routed = route_edges(origins, segments, aligned_table, direction,
-                                     set(reversed_edges), align=True)
-        # 在主轴拉直基础上再尝试一版有界重心均衡（扇出居中、扇入居中），
-        # 仅在未折段且不破坏分组时参与竞争，由 quality 决定是否采纳。
-        candidates = [
-            (aligned_table, aligned_routed),
-            (plain_table, plain_routed),
+                                     set(reversed_edges), align=True, groups_of=groups_of,
+                                     candidate_out=aligned_cands, shapes_of=shapes_of)
+        raw_candidates = [
+            (aligned_table, aligned_routed, aligned_cands),
+            (plain_table, plain_routed, plain_cands),
         ]
         if not coords.bands:
             balanced_table = dict(aligned_table)
             if _balance_barycenters(balanced_table, origins, direction,
                                     pinned_ids, groups_of, p["nodeSeparation"]) > 0:
+                balanced_cands: list[list[list[list[float]]]] = []
                 balanced_routed = route_edges(origins, segments, balanced_table, direction,
-                                              set(reversed_edges), align=False)
-                candidates.insert(0, (balanced_table, balanced_routed))
+                                              set(reversed_edges), align=False, groups_of=groups_of,
+                                              candidate_out=balanced_cands, shapes_of=shapes_of)
+                raw_candidates.insert(0, (balanced_table, balanced_routed, balanced_cands))
+        # Brandes-Köpf 四向对齐候选（严格优于既有候选时胜出，平局保持稳定）
+        bk_table = _brandes_kopf_align(
+            table, order, segments, direction, p["nodeSeparation"],
+            pinned_ids, groups_of=groups_of, rank_segments=coords.segments,
+            core_nodes=primary_nodes or None)
+        if bk_table is not None:
+            bk_cands: list[list[list[list[float]]]] = []
+            bk_routed = route_edges(origins, segments, bk_table, direction,
+                                    set(reversed_edges), align=False, groups_of=groups_of,
+                                    candidate_out=bk_cands, shapes_of=shapes_of)
+            raw_candidates.append((bk_table, bk_routed, bk_cands))
+
+        finalized = [_finalize_candidate(t, r, c) for t, r, c in raw_candidates]
         use_table, routed = min(
-            candidates,
+            finalized,
             key=lambda item: quality(item[1], item[0]),
         )
-        # 折段之后，两端落在不同段的连线改走空档 —— 直连会横穿两栏。
-        if coords.bands:
-            lane_uses: dict[float, int] = {}
-            for e in routed:
-                sa = coords.segments.get(use_table[e["from"]].rank) if e["from"] in use_table else None
-                sb = coords.segments.get(use_table[e["to"]].rank) if e["to"] in use_table else None
-                if sa is None or sb is None or sa == sb:
-                    continue
-                pa = use_table[e["from"]]
-                pb = use_table[e["to"]]
-                peers = [q for q in use_table.values() if q.rank == pa.rank]
-                if direction == "TB":
-                    far = max(q.y + q.height for q in peers) + 30.0
-                    near = min(q.y for q in peers) - 30.0
-                    lane = far if pb.y >= pa.y else near
-                else:
-                    far = max(q.x + q.width for q in peers) + 30.0
-                    near = min(q.x for q in peers) - 30.0
-                    lane = far if pb.x >= pa.x else near
-                band = coords.bands[min(sa, sb)]
-                used = lane_uses.get(band, 0)
-                lane_uses[band] = used + 1
-                offset = WRAP_LANE_STEP * (used // 2 + 1) * (-1 if used % 2 == 0 else 1)
-                e["points"] = wrap_route(pa, use_table[e["to"]], band + offset, lane, direction)
-
-        # 最后一道：正交模式错开叠段；曲线/直连模式对无遮挡边平滑化；平行/双向边并排错开
-        if edge_style in ("curved", "straight"):
-            _smooth_curved_edges(routed, use_table, direction, edge_style)
-        else:
-            _spread_lanes(routed, use_table, direction)
-        _separate_parallel_edges(routed, use_table, direction, edge_style)
         return use_table, routed
 
     # 「让路」：折点超标的边多半不是路由选错，而是**直线弦上堵着节点** ——
     # 路由不是选错了，是没得选。必须在 `finish` 之前动 `placed`。
-    placed, routed = _open_channels(placed, node_ids, dummy_ids, direction, finish)
+    # 多阶段折栏/折行时，若某栏的跨栏出口节点恰在背离通道的一侧而切穿本栏主链，
+    # 尝试对该栏（不含交叉轴 pin 节点时）沿交叉轴整体镜像翻转，严格减少实际相交则采纳。
+    if coords.bands:
+        cross_pin_vals = ("left", "right") if direction == "TB" else ("top", "bottom")
+        cross_pinned = {nid for nid, pv in pins.items() if pv in cross_pin_vals}
+        base_table, base_routed = finish(placed)
+        if geometric_crossing_pairs(base_routed):
+            best_pre = dict(placed)
+            best_q = quality(base_routed, base_table)
+            max_seg = max(coords.segments.values(), default=0)
+            for seg in range(max_seg):
+                seg_nodes = [nid for nid, q in best_pre.items()
+                             if coords.segments.get(q.rank, 0) == seg]
+                if any(nid in cross_pinned for nid in seg_nodes):
+                    continue
+                real_seg = [best_pre[nid] for nid in seg_nodes if not nid.startswith(DUMMY_PREFIX)]
+                if not real_seg:
+                    continue
+                if direction == "TB":
+                    lo = min(q.x for q in real_seg)
+                    hi = max(q.x + q.width for q in real_seg)
+                    trial_pre = {
+                        nid: (replace(q, x=round(lo + hi - (q.x + q.width), 2))
+                              if coords.segments.get(q.rank, 0) == seg else q)
+                        for nid, q in best_pre.items()
+                    }
+                else:
+                    lo = min(q.y for q in real_seg)
+                    hi = max(q.y + q.height for q in real_seg)
+                    trial_pre = {
+                        nid: (replace(q, y=round(lo + hi - (q.y + q.height), 2))
+                              if coords.segments.get(q.rank, 0) == seg else q)
+                        for nid, q in best_pre.items()
+                    }
+                cand_table, cand_routed = finish(trial_pre)
+                cand_q = quality(cand_routed, cand_table)
+                if cand_q < best_q:
+                    best_pre, best_q = trial_pre, cand_q
+            placed = best_pre
+
+    placed, routed = _open_channels(placed, node_ids, dummy_ids, direction, finish,
+                                    groups_of=groups_of)
 
     return LayoutResult(direction=direction, params=p, ranks=ranks, order=order,
                         placed=placed, edges=routed, crossings=crossings,
@@ -4040,10 +5620,26 @@ def boxes_from_spec(spec: dict, icon_sizes: dict | None = None, *, presentation=
         # 必须在这里传进去，不是落笔时改 fontSize —— 那样盒子的尺寸链就对不上了。
         step = _palette.emphasis_font_step(str(n.get("emphasis", "normal")))
         node_detail = n.get("detail", "") if shows_node_detail(n, detail_level) else ""
-        text = tm.measure(n.get("label", ""), node_detail,
-                          font_size=ctx.node + step, detail_font_size=ctx.detail,
-                          padding_x=ctx.padding_x, padding_y=ctx.padding_y)
         shape = sh.resolve(n)
+        label_str = n.get("label", "")
+        diamond_max_u: float | None = None
+        if shape == "diamond" and not node_detail:
+            # 菱形内接矩形宽高都要 ×2，超过 5.5 单位的问句按常规 10~16 单位单行会拉成 408~650px 扁平大饼。
+            # 对 >5.5 单位（6+ 汉字或中英混排问句，如「已有会话 ID？」）按均衡 2 行收紧断行宽度（不劈开英文词），
+            # 比例回到 ~1.5:1~1.8:1；极短标签（≤5.5 单位，如「条件？」「判断一下？」）保持自然 S 档不变。
+            label_u = tm.weighted_units(label_str)
+            if label_u > 5.5:
+                longest_tok = max(
+                    (tm.weighted_units(tok.strip())
+                     for raw in label_str.split("\n")
+                     for tok in tm._tokens(raw) if tok.strip()),
+                    default=0.0,
+                )
+                diamond_max_u = max(6.0, longest_tok, min(9.5, math.ceil(label_u / 2.0) + 0.5))
+        text = tm.measure(label_str, node_detail,
+                          font_size=ctx.node + step, detail_font_size=ctx.detail,
+                          padding_x=ctx.padding_x, padding_y=ctx.padding_y,
+                          max_units=diamond_max_u)
         width, height = sh.box_for(shape, text.width, text.height)
         # 强调的**尺寸层级**：重点节点略大一点。颜色退出主次之后，这是"层次感"的
         # 手段之一（见 §11 的优先级排序）。幅度刻意小（0.94 ~ 1.06）—— 要的是层次，

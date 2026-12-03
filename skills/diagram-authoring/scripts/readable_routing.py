@@ -211,11 +211,50 @@ def refine(spec, original, boxes, L, presentation):
     result.edges=L.route_edges([dict(e, _cycle_reversed=False) for e in original.edges], [],result.placed,result.direction,set(),align=False)
     L._spread_lanes(result.edges,result.placed,result.direction)
     regions=L.region_boxes(spec,result.placed,boxes,presentation=presentation)
+    headers=title_boxes(regions)
+    frames=[s for p in frame_lines(regions) for s in _axis_segments(p)]
+    real_nodes=[(k,(p.x,p.y,p.width,p.height)) for k,p in result.real_nodes().items()]
+    edge_segs=[list(_axis_segments(e['points'])) for e in result.edges]
+
+    def _local_score(ei, edge, path):
+        """只计算第 ei 条边自身的代价及与其余边的成对冲突 —— 与全局 `score()` 数学完全等价，
+        但把每次候选评估从 O(E²) 降到 O(E)，使 50+ 边复杂图可在毫秒级完成精修。"""
+        segs=list(_axis_segments(path))
+        cross=0; overlap=0; parallel=0
+        for oj,other in enumerate(result.edges):
+            if oj == ei:
+                continue
+            if L._polylines_cross(path, other['points']):
+                cross+=1
+            for a in segs:
+                for b in edge_segs[oj]:
+                    if a[0] == b[0]:
+                        ov=min(a[3],b[3])-max(a[2],b[2])
+                        gap=abs(a[1]-b[1])
+                        if ov > 24 and gap < LINE_CLEARANCE - .1:
+                            parallel+=1
+                            if gap < .75:
+                                overlap+=1
+        node_near=sum(_hits_rect(a,b,rect,NODE_CLEARANCE)
+                      for a,b in zip(path,path[1:])
+                      for key,rect in real_nodes if key not in (edge['from'],edge['to']))
+        title_hits=sum(_hits_rect(a,b,r,TEXT_CLEARANCE)
+                       for a,b in zip(path,path[1:]) for r in headers)
+        border_near=sum(
+            a[0]==b[0] and abs(a[1]-b[1])<FRAME_CLEARANCE and min(a[3],b[3])-max(a[2],b[2])>28
+            for a in segs for b in frames
+        )
+        bends=max(0,len(path)-2)
+        length=sum(math.dist(a,b) for a,b in zip(path,path[1:]))
+        return (0, 0, 0, cross, overlap, node_near, title_hits, parallel, border_near, bends, round(length, 1))
+
     # Fixed-order coordinate descent; a finite number of candidates and rounds.
     for _ in range(2):
         changed=False
         for index,edge in enumerate(result.edges):
-            before=edge['points']; best=score(result,regions,L); choice=before
+            before=edge['points']
+            best=_local_score(index,edge,before) if _valid_path(before,edge,result.placed,L) else None
+            choice=before
             src,dst=result.placed[edge['from']],result.placed[edge['to']]
             starts=[before[0]]+_ports(src,result.direction,True)
             ends=[before[-1]]+_ports(dst,result.direction,False)
@@ -237,11 +276,11 @@ def refine(spec, original, boxes, L, presentation):
                         path=L._simplify_path(path)
                         if len(path)<2 or not _valid_path(path,edge,result.placed,L):
                             continue
-                        edge['points']=path
-                        rank=score(result,regions,L)
-                        if rank < best:
+                        rank=_local_score(index,edge,path)
+                        if best is None or rank < best:
                             best,choice=rank,deepcopy(path)
             edge['points']=choice
+            edge_segs[index]=list(_axis_segments(choice))
             changed |= choice != before
         if not changed:
             break
@@ -274,36 +313,80 @@ def place_region_title(region, polylines, clearance=TEXT_CLEARANCE):
             candidates.extend(x for x in (min(xs)-width-clearance-.1,max(xs)+clearance+.1)
                               if left<=x<=right)
     for x in candidates:
+        direct=sum(_hits_rect(a,b,(x,y,width,height),0.0) for p in polylines for a,b in zip(p,p[1:]))
         hits=sum(_hits_rect(a,b,(x,y,width,height),clearance) for p in polylines for a,b in zip(p,p[1:]))
-        if best is None or hits < best[0]: best=(hits,x,y)
-        if not hits: break
+        key=(direct,hits)
+        if best is None or key < best[0]: best=(key,x,y)
+        if not direct and not hits: break
     if best is None:
         return round(left,2),round(y,2),True
-    return round(best[1],2),round(best[2],2),bool(best[0])
+    return round(best[1],2),round(best[2],2),bool(best[0][0] or best[0][1])
 
 
-def place_label(points, width, height, polylines, keepouts, clearance=TEXT_CLEARANCE):
-    """Place next to a straight span, with measured space to all lines/frames."""
-    spans=sorted(zip(points,points[1:]),key=lambda ab:-math.dist(*ab))
-    best=None
-    for extra in (0.,8.,16.,24.,40.):
-        for a,b in spans:
-            length=math.dist(a,b)
-            if length < 1: continue
-            ux,uy=(b[0]-a[0])/length,(b[1]-a[1])/length
-            normals=[(-uy,ux),(uy,-ux)]
-            normals.sort(key=lambda n:(n[1],n[0]))
-            for frac in (.5,.35,.65,.375,.625,.25,.75,.2,.8):
-                mid=(a[0]+(b[0]-a[0])*frac,a[1]+(b[1]-a[1])*frac)
-                for nx,ny in normals:
-                    reach=abs(nx)*width/2+abs(ny)*height/2+clearance+extra
-                    x,y=mid[0]+nx*reach-width/2,mid[1]+ny*reach-height/2
-                    rect=(x,y,width,height)
-                    line_hits=sum(_hits_rect(c,d,rect,clearance-.1) for p in polylines for c,d in zip(p,p[1:]))
-                    box_hits=sum(x-clearance < r+w and x+width+clearance > r and y-clearance < s+h and y+height+clearance > s for r,s,w,h in keepouts)
-                    penalty=line_hits+box_hits*10
-                    if best is None or penalty < best[0]: best=(penalty,x,y)
-                    if not penalty: return round(x,2),round(y,2),False
+def place_label(points, width, height, polylines, keepouts, clearance=TEXT_CLEARANCE,
+                *, prefer_source: bool = False):
+    """Place next to a straight span, with measured space to all lines/frames.
+
+    When `prefer_source=True` (decision branches and long cross-stage edges),
+    search near the source exit (first segment, then the start of the second
+    segment) before falling back to longest-span midpoints so labels like
+    "是 / 否 / 已有会话" stay immediately readable beside their origin.
+    """
+    raw_spans = list(zip(points, points[1:]))
+    default_fracs = (.5, .35, .65, .375, .625, .25, .75, .2, .8)
+    span_plan: list[tuple[list[float], list[float], tuple[float, ...]]] = []
+    if prefer_source and raw_spans:
+        used_idx: set[int] = set()
+        for seg_idx in range(min(2, len(raw_spans))):
+            a, b = raw_spans[seg_idx]
+            length = math.dist(a, b)
+            if length < 20.0:
+                continue
+            used_idx.add(seg_idx)
+            if length > 240.0:
+                near = [d / length for d in (55.0, 95.0, 145.0, 205.0)
+                        if 0.04 <= d / length <= 0.45]
+                fracs = tuple(near + [f for f in (.35, .5, .25, .65, .18) if f not in near])
+            else:
+                fracs = (.45, .55, .35, .65, .25, .75, .5)
+            span_plan.append((a, b, fracs))
+        rest = sorted(
+            ((a, b) for idx, (a, b) in enumerate(raw_spans) if idx not in used_idx),
+            key=lambda ab: -math.dist(*ab),
+        )
+        for a, b in rest:
+            span_plan.append((a, b, default_fracs))
+    else:
+        for a, b in sorted(raw_spans, key=lambda ab: -math.dist(*ab)):
+            span_plan.append((a, b, default_fracs))
+
+    best = None
+    for extra in (0., 8., 16., 24., 40.):
+        for a, b, fracs in span_plan:
+            length = math.dist(a, b)
+            if length < 1:
+                continue
+            ux, uy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+            normals = [(-uy, ux), (uy, -ux)]
+            normals.sort(key=lambda n: (n[1], n[0]))
+            for frac in fracs:
+                mid = (a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac)
+                for nx, ny in normals:
+                    reach = abs(nx) * width / 2 + abs(ny) * height / 2 + clearance + extra
+                    x, y = mid[0] + nx * reach - width / 2, mid[1] + ny * reach - height / 2
+                    rect = (x, y, width, height)
+                    line_hits = sum(_hits_rect(c, d, rect, clearance - .1)
+                                    for p in polylines for c, d in zip(p, p[1:]))
+                    box_hits = sum(
+                        x - clearance < r + w and x + width + clearance > r
+                        and y - clearance < s + h and y + height + clearance > s
+                        for r, s, w, h in keepouts
+                    )
+                    penalty = line_hits + box_hits * 10
+                    if best is None or penalty < best[0]:
+                        best = (penalty, x, y)
+                    if not penalty:
+                        return round(x, 2), round(y, 2), False
     if best is None:
         return points[0][0], points[0][1], True
     return round(best[1], 2), round(best[2], 2), bool(best[0])
@@ -320,13 +403,66 @@ def path_midpoint(points):
     return tuple(points[-1])
 
 
+def _bare_id(element_id: str) -> str:
+    """剥离 compose_panels.py 注入的 `<panel>--` 命名空间前缀。"""
+    return element_id.split("--", 1)[-1] if "--" in element_id else element_id
+
+
+def _element_bbox(el: dict) -> tuple[float, float, float, float]:
+    x = float(el.get("x", 0) or 0)
+    y = float(el.get("y", 0) or 0)
+    w = max(0.0, float(el.get("width", 0) or 0))
+    h = max(0.0, float(el.get("height", 0) or 0))
+    pts = el.get("points")
+    if isinstance(pts, list) and pts:
+        xs = [float(p[0]) for p in pts if isinstance(p, (list, tuple)) and len(p) >= 2]
+        ys = [float(p[1]) for p in pts if isinstance(p, (list, tuple)) and len(p) >= 2]
+        if xs and ys:
+            return x + min(0.0, min(xs)), y + min(0.0, min(ys)), x + max(w, max(xs)), y + max(h, max(ys))
+    return x, y, x + w, y + h
+
+
+def icon_text_conflicts(elements: list[dict], min_gap: float = 2.0) -> list[dict]:
+    """检查同一节点组内图标与文字包围盒是否存在重叠或间距不足。"""
+    groups: dict[str, list[dict]] = {}
+    for el in elements:
+        for gid in el.get("groupIds") or []:
+            if _bare_id(str(gid)).startswith("group-"):
+                groups.setdefault(str(gid), []).append(el)
+    found: list[dict] = []
+    for gid, members in sorted(groups.items()):
+        icons = [m for m in members if _bare_id(m.get("id", "")).startswith("icon-")]
+        texts = [m for m in members if m.get("type") == "text"
+                 and _bare_id(m.get("id", "")).startswith(("title-", "detail-"))]
+        if not icons or not texts:
+            continue
+        boxes = [_element_bbox(m) for m in icons]
+        ix1 = min(b[0] for b in boxes)
+        iy1 = min(b[1] for b in boxes)
+        ix2 = max(b[2] for b in boxes)
+        iy2 = max(b[3] for b in boxes)
+        for t in texts:
+            tx1, ty1, tx2, ty2 = _element_bbox(t)
+            overlap_x = min(ix2, tx2) - max(ix1, tx1)
+            overlap_y = min(iy2, ty2) - max(iy1, ty1)
+            if overlap_x > -min_gap and overlap_y > -min_gap:
+                found.append({
+                    "code": "icon-text-overlap",
+                    "group": gid,
+                    "text_id": t.get("id"),
+                    "text": t.get("text", ""),
+                    "gap_x": round(-overlap_x, 2),
+                })
+    return found
+
+
 def assess_scene(scene, layout=None):
     """Nominal Excalidraw geometry audit, not browser glyph measurements."""
     elements=[e for e in scene.get('elements',[]) if not e.get('isDeleted')]
     arrows=[e for e in elements if e.get('type')=='arrow']
     edges=[{'id':e['id'],'points':[[e['x']+p[0],e['y']+p[1]] for p in e['points']]} for e in arrows]
-    regions=[e for e in elements if e['id'].startswith('region-') and e.get('type')=='rectangle']
-    nodes=[e for e in elements if e['id'].startswith('node-') and e.get('type') not in ('text','arrow','line')]
+    regions=[e for e in elements if _bare_id(e['id']).startswith('region-') and e.get('type')=='rectangle']
+    nodes=[e for e in elements if _bare_id(e['id']).startswith('node-') and e.get('type') not in ('text','arrow','line')]
     lines=[e['points'] for e in edges]+frame_lines(regions)
     findings=[]
     # A conservative geometry-only lower bound; typography-aware layout may
@@ -347,15 +483,17 @@ def assess_scene(scene, layout=None):
         findings.append({'code':'edge-crossing','edges':pair})
     for pair in parallel_conflicts(edges):
         findings.append({'code':'parallel-clearance',**pair})
+    findings.extend(icon_text_conflicts(elements))
     for text in elements:
-        if text.get('type')!='text' or not text['id'].startswith(('elabel-','region-label-')): continue
+        bare = _bare_id(text.get('id', ''))
+        if text.get('type')!='text' or not bare.startswith(('elabel-','region-label-')): continue
         rect=(text['x'],text['y'],text['width'],text['height'])
         # Header text is intentionally near its own border; only edge labels
         # must clear all region borders. Both must clear relationship lines.
-        obstacles=lines if text['id'].startswith('elabel-') else [e['points'] for e in edges]
+        obstacles=lines if bare.startswith('elabel-') else [e['points'] for e in edges]
         hits=[i for i,p in enumerate(obstacles) if any(_hits_rect(a,b,rect,TEXT_CLEARANCE-.2) for a,b in zip(p,p[1:]))]
         if hits: findings.append({'code':'label-clearance','id':text['id'],'text':text.get('text'),'obstacles':hits})
-        if text['id'].startswith('elabel-'):
+        if bare.startswith('elabel-'):
             x,y,w,h=rect; gap=TEXT_CLEARANCE-.2
             near=[n['id'] for n in nodes if x-gap < n['x']+n['width'] and x+w+gap > n['x']
                   and y-gap < n['y']+n['height'] and y+h+gap > n['y']]

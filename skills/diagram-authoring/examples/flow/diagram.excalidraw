@@ -349,6 +349,8 @@
           120.0
         ]
       ],
+      "elbowed": false,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -365,7 +367,7 @@
     {
       "id": "elabel-request-check",
       "type": "text",
-      "x": 258.03,
+      "x": 256.68,
       "y": 151.16,
       "width": 24.0,
       "height": 16.8,
@@ -448,6 +450,20 @@
           148.85
         ]
       ],
+      "elbowed": true,
+      "fixedSegments": [
+        {
+          "start": [
+            0.0,
+            85.85
+          ],
+          "end": [
+            -79.12,
+            85.85
+          ],
+          "index": 2
+        }
+      ],
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -464,8 +480,8 @@
     {
       "id": "elabel-check-accept-1",
       "type": "text",
-      "x": 170.99,
-      "y": 394.11,
+      "x": 177.12,
+      "y": 376.13,
       "width": 24.0,
       "height": 16.8,
       "angle": 0,
@@ -547,6 +563,20 @@
           145.85
         ]
       ],
+      "elbowed": true,
+      "fixedSegments": [
+        {
+          "start": [
+            0.0,
+            85.85
+          ],
+          "end": [
+            79.12,
+            85.85
+          ],
+          "index": 2
+        }
+      ],
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -563,8 +593,8 @@
     {
       "id": "elabel-check-wait-2",
       "type": "text",
-      "x": 384.88,
-      "y": 394.11,
+      "x": 336.24,
+      "y": 376.13,
       "width": 24.0,
       "height": 16.8,
       "angle": 0,

@@ -132,5 +132,32 @@ class ReadableRoutingTests(unittest.TestCase):
         label['x'],label['y']=node['x'],node['y']
         self.assertIn('label-node-clearance',[f['code'] for f in R.assess_scene(scene,L)['findings']])
 
+    def test_audit_handles_composed_panel_prefixes_and_detects_icon_text_overlap(self):
+        scene = {
+            "type": "excalidraw",
+            "version": 2,
+            "elements": [
+                {"id": "p1--node-a", "type": "rectangle", "x": 0, "y": 0, "width": 300, "height": 80,
+                 "groupIds": ["p1--group-a"]},
+                {"id": "p1--icon-a-0", "type": "rectangle", "x": 20, "y": 22, "width": 36, "height": 36,
+                 "groupIds": ["p1--icon-a-group", "p1--group-a"]},
+                {"id": "p1--title-a", "type": "text", "x": 40, "y": 28, "width": 200, "height": 22,
+                 "text": "碰撞标题", "groupIds": ["p1--group-a"]},
+                {"id": "p1--elabel-0", "type": "text", "x": 10, "y": 10, "width": 50, "height": 16,
+                 "text": "边标签"},
+            ],
+        }
+        codes = {f["code"] for f in R.assess_scene(scene, L)["findings"]}
+        self.assertIn("icon-text-overlap", codes)
+        self.assertIn("label-node-clearance", codes)
+
+    def test_prefer_source_places_long_edge_label_near_origin(self):
+        # Long 2000px multi-segment bypass edge: prefer_source must place the label
+        # close to the source exit rather than 1000px away at the bus rail midpoint.
+        pts = [[100.0, 100.0], [100.0, 170.0], [320.0, 170.0], [320.0, 2170.0], [500.0, 2170.0]]
+        x, y, dirty = R.place_label(pts, 48.0, 20.0, [pts], [], prefer_source=True)
+        self.assertFalse(dirty)
+        self.assertLess(abs(y - 100.0), 260.0, f"Expected label near source y=100, got ({x}, {y})")
+
 
 if __name__=='__main__': unittest.main()

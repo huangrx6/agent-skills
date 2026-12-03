@@ -1,4 +1,4 @@
-# 六类标准样例
+# 七类标准样例
 
 > [← 返回 diagram-authoring](../README.md)
 
@@ -17,6 +17,7 @@
 | 流程 | 库存不足怎么办？校验后分别走接单和等待，两条边都有条件 | doc-inline | [规格](flow/source.diagram.json) · [Excalidraw](flow/diagram.excalidraw) · [draw.io](flow/diagram.drawio) |
 | 依赖 | 业务依赖什么？业务依赖契约及适配器，适配器依赖驱动 | doc-inline | [规格](dependency/source.diagram.json) · [Excalidraw](dependency/diagram.excalidraw) · [draw.io](dependency/diagram.drawio) |
 | 状态 | 如何审核和退回？提交指向审核，退回指向草稿，通过后发布，再归档 | doc-wide | [规格](state/source.diagram.json) · [Excalidraw](state/diagram.excalidraw) · [draw.io](state/diagram.drawio) |
+| 时序 | 鉴权、下单、落库与异步事件按什么先后发生？含自调用、跨生命线异步投递与分组边界 | doc-wide | [规格](sequence/source.diagram.json) · [Excalidraw](sequence/diagram.excalidraw) · [draw.io](sequence/diagram.drawio) · [Mermaid](sequence/mermaid.mmd) |
 | 脑图 | 质量包含什么？事实、结构、呈现为三个分支，方向属于结构 | doc-inline | [规格](mindmap/source.diagram.json) · [Excalidraw](mindmap/diagram.excalidraw) · [draw.io](mindmap/diagram.drawio) |
 | 网络 | 谁向谁发消息？A→B→C→D→A，并有 A→C | doc-inline | [规格](network/source.diagram.json) · [Excalidraw](network/diagram.excalidraw) · [draw.io](network/diagram.drawio) |
 
@@ -54,6 +55,13 @@
 
 [draw.io 图片](state/drawio.png)。同一对节点的两个方向保留独立事件标签。
 归档只是业务状态，不伪装成专用终态。自环及 UML 开始/结束语义尚未实现。
+
+### 时序：跨对象调用、自调用与异步返回
+
+![时序图官方导出](sequence/excalidraw.png)
+
+[规格](sequence/source.diagram.json) · [Excalidraw](sequence/diagram.excalidraw) · [draw.io](sequence/diagram.drawio) · [Mermaid](sequence/mermaid.mmd)。
+参与者按 `nodes` 顺序横向排布并对齐顶底分组区，消息按 `edges` 顺序自上而下排布在竖直生命线上；支持自调用回路，跨生命线消息标签自动落入最宽净空段以避免压过中间生命线。
 
 ### 脑图：分解而非时间
 

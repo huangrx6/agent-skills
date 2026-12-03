@@ -1,0 +1,108 @@
+{
+  "type": "sequence",
+  "title": "API 鉴权与订单创建时序",
+  "style": {
+    "line": "straight",
+    "edges": "rounded",
+    "fill": "solid"
+  },
+  "groups": [
+    {
+      "id": "edge",
+      "label": "接入层"
+    },
+    {
+      "id": "core",
+      "label": "业务服务"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "client",
+      "label": "Web 前端",
+      "kind": "client",
+      "emphasis": "primary"
+    },
+    {
+      "id": "gw",
+      "label": "API 网关",
+      "detail": "JWT / 限流",
+      "kind": "security",
+      "group": "edge"
+    },
+    {
+      "id": "order",
+      "label": "订单服务",
+      "kind": "service",
+      "group": "core",
+      "emphasis": "primary"
+    },
+    {
+      "id": "db",
+      "label": "订单库",
+      "kind": "data",
+      "group": "core"
+    },
+    {
+      "id": "mq",
+      "label": "消息队列",
+      "kind": "async"
+    }
+  ],
+  "edges": [
+    {
+      "from": "client",
+      "to": "gw",
+      "label": "1. POST /orders（携带 Token）"
+    },
+    {
+      "from": "gw",
+      "to": "gw",
+      "label": "2. 校验签名与配额"
+    },
+    {
+      "from": "gw",
+      "to": "order",
+      "label": "3. 转发创建订单"
+    },
+    {
+      "from": "order",
+      "to": "db",
+      "label": "4. 写入订单与扣减库存",
+      "kind": "data"
+    },
+    {
+      "from": "db",
+      "to": "order",
+      "label": "5. 返回订单号",
+      "kind": "async"
+    },
+    {
+      "from": "order",
+      "to": "mq",
+      "label": "6. 发布 OrderCreated 事件",
+      "kind": "async"
+    },
+    {
+      "from": "order",
+      "to": "gw",
+      "label": "7. 201 Created",
+      "kind": "async"
+    },
+    {
+      "from": "gw",
+      "to": "client",
+      "label": "8. 返回订单详情",
+      "kind": "async"
+    }
+  ],
+  "cards": [
+    {
+      "title": "时序关键约束",
+      "items": [
+        "幂等键由客户端生成，网关与订单服务双层校验。",
+        "消息事件在数据库事务提交后异步投递，不阻塞主链路返回。"
+      ]
+    }
+  ]
+}

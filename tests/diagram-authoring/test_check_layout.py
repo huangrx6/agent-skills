@@ -1071,4 +1071,10 @@ class TestReadability(unittest.TestCase):
                                 "crossings": 0})()
         self.assertEqual([], C.check_readability({}, result))
 
+    def test_icon_issue_line_formats_without_key_error(self):
+        issue = C.Issue("icon", False, "node_a", "图标对比度偏低")
+        line = issue.line()
+        self.assertIn("node_a", line)
+        self.assertIn("图标可读性", line)
+
 

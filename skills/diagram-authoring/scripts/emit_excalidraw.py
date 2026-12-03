@@ -207,8 +207,21 @@ def node_elements(node: dict, placed, box, arrows_out: list[str],
                       * text.detail_font_size)
     visible_w = max(label_visible, detail_visible)
     center = placed.x + placed.width / 2.0
-    text_center = center + (icon_w + gap) / 2.0 if (icon_src and not is_icon_shape) else center
-    tx = text_center - content_w / 2.0
+    if icon_src and not is_icon_shape:
+        # 图标在左、文字块在右且左对齐，整组 [图标 + 间隙 + 文字块] 在节点内居中：
+        # 1) 文字宽取实测可见宽（不取过宽的 break_units 预算），构造上杜绝图标-文字包围盒重叠；
+        # 2) 左对齐保证 Excalidraw 真实字体略宽时仅向右扩，绝不向左压住图标；
+        # 3) 标题与次要说明沿同一左基线对齐，避免短标题孤悬在宽盒正中。
+        text_block_w = min(content_w, max(visible_w, 1.0))
+        group_w = icon_w + gap + text_block_w
+        icon_left = max(placed.x + 12.0, center - group_w / 2.0)
+        tx = icon_left + icon_w + gap
+        label_w = text_block_w
+        label_align = "left"
+    else:
+        tx = center - content_w / 2.0
+        label_w = content_w
+        label_align = TEXT_ALIGN
     label_container = None if free_text else shape_id
 
     node_group = [_eid("group", nid)] if free_text else []
@@ -228,7 +241,6 @@ def node_elements(node: dict, placed, box, arrows_out: list[str],
             icon_left = center - icon_w / 2.0
             top = icon_top + height + L.ICON_NODE_GAP
         else:
-            icon_left = text_center - visible_w / 2.0 - gap - icon_w
             icon_top = top + (title_h + detail_h) / 2.0 - height / 2.0
         icon_els = icons.place(icon_src, icon_left, icon_top,
                                key=_eid("icon", nid), target_height=height,
@@ -240,10 +252,11 @@ def node_elements(node: dict, placed, box, arrows_out: list[str],
         elements += icon_els
 
     labels = [_text_block(title_id, label_container, text.lines, tx, top,
-                          content_w, text.font_size)]
+                          label_w, text.font_size, text_align=label_align)]
     if has_detail:
         labels.append(_text_block(detail_id, label_container, text.detail_lines,
-                                  tx, top + title_h, content_w, text.detail_font_size))
+                                  tx, top + title_h, label_w, text.detail_font_size,
+                                  text_align=label_align))
     if node_group:
         for el in labels:
             el["groupIds"] = list(node_group)
@@ -437,8 +450,8 @@ def region_elements(region: dict, style: dict | None = None,
         label_id = _eid("region-label", region["id"])
         label_x, dirty = _region_label_x(region, width, polylines)
         label_y = region["label_y"]
-        if L.P.resolve(presentation).preset != "fit":
-            left, label_y, dirty = _load_sibling("readable_routing").place_region_title(region, polylines or [])
+        if polylines:
+            left, label_y, dirty = _load_sibling("readable_routing").place_region_title(region, polylines)
             label_x = left + width / 2
         # backgroundColor 保留编辑样式，但不是实际遮挡底板的证明。
         # 官方导出可能忽略文字背景；必须靠位置避让和间隔审查。
@@ -464,7 +477,8 @@ def region_elements(region: dict, style: dict | None = None,
 
 
 def _text_block(el_id: str, container_id: str | None, lines: tuple[str, ...],
-                x: float, y: float, content_width: float, font_size: float) -> dict:
+                x: float, y: float, content_width: float, font_size: float,
+                *, text_align: str = TEXT_ALIGN) -> dict:
     """一个文字块。`container_id` 为空 = **自由文字**。
 
     x/y 对绑定文字只是初值 —— Excalidraw 对 `containerId` 非空的文字会自己重算
@@ -480,7 +494,7 @@ def _text_block(el_id: str, container_id: str | None, lines: tuple[str, ...],
         "text": text,
         "fontSize": font_size,
         "fontFamily": palette.CANVAS["font_family"],
-        "textAlign": TEXT_ALIGN,
+        "textAlign": text_align,
         "verticalAlign": VERTICAL_ALIGN,
         "containerId": container_id,
         "originalText": text,
@@ -555,8 +569,55 @@ def _arrow_roundness(pts: list, edge_routing: str) -> dict | None:
     return None
 
 
+def _is_orthogonal(pts: list) -> bool:
+    """检查多段折线的每一段是否都是水平或垂直线段。"""
+    return len(pts) >= 2 and all(
+        abs(a[0] - b[0]) <= 0.5 or abs(a[1] - b[1]) <= 0.5
+        for a, b in zip(pts, pts[1:])
+    )
+
+
+def _arrow_elbowed(pts: list, edge_routing: str) -> bool:
+    """rounded 正交折线必须启用 Excalidraw 原生 elbowed，避免 type 2 退化成波浪样条。"""
+    return edge_routing == "rounded" and len(pts) >= 3 and _is_orthogonal(pts)
+
+
+def _elbow_fixed_segments(rel: list[list[float]]) -> list[dict] | None:
+    """按 Excalidraw 官方 elbowed 契约锁定中间正交段（首尾段不可锁定），防止拖动节点时冲散通道。"""
+    if len(rel) < 4:
+        return None
+    return [
+        {"start": list(rel[i]), "end": list(rel[i + 1]), "index": i + 1}
+        for i in range(1, len(rel) - 2)
+    ]
+
+
+def _arrow_stroke_width(edge: dict, nodes_by_id: dict[str, dict] | None = None) -> float:
+    """箭头三档视觉层级粗细，让主流程、常规流与数据/异步辅助流一眼区分。
+
+    - 1.5：辅助/数据/异步/可选边（data / async / optional），或连接 muted 节点的边
+    - 2.5：双端均为 primary 重点节点的同步主干边
+    - 2.0：常规控制流
+    """
+    kind = edge.get("kind") or palette.DEFAULT_EDGE_KIND
+    if kind in ("data", "async", "optional"):
+        return 1.5
+    if nodes_by_id:
+        src = nodes_by_id.get(edge.get("from", ""))
+        dst = nodes_by_id.get(edge.get("to", ""))
+        src_em = (src or {}).get("emphasis", "normal")
+        dst_em = (dst or {}).get("emphasis", "normal")
+        if src_em == "muted" or dst_em == "muted":
+            return 1.5
+        if src_em == "primary" and dst_em == "primary":
+            return 2.5
+    return STROKE_WIDTH
+
+
 def arrow_element(edge: dict, index: int,
-                  style: dict | None = None) -> dict:
+                  style: dict | None = None, *,
+                  nodes_by_id: dict[str, dict] | None = None,
+                  bind: bool = True) -> dict:
     pts = edge["points"]
     x0, y0 = pts[0]
     rel = [[round(px - x0, 2), round(py - y0, 2)] for px, py in pts]
@@ -566,18 +627,26 @@ def arrow_element(edge: dict, index: int,
     edge_style = palette.EDGE_KINDS.get(kind, palette.EDGE_KINDS[palette.DEFAULT_EDGE_KIND])
     resolved = palette.resolve_style(style)
     edge_routing = palette.edge_style_of(resolved)
+    elbowed = _arrow_elbowed(pts, edge_routing)
+    fixed_segments = _elbow_fixed_segments(rel) if elbowed else None
+    stroke_width = _arrow_stroke_width(edge, nodes_by_id)
 
     el_id = _eid("edge", f"{edge['from']}-{edge['to']}", index)
     el = _base(el_id, "arrow", x0, y0, max(xs) - min(xs), max(ys) - min(ys),
                palette.edge_stroke_for(edge), "transparent", stroke_style=edge_style["style"],
+               stroke_width=stroke_width,
                roundness=_arrow_roundness(pts, edge_routing),
                roughness=palette.roughness_of(resolved))
     el.update({
         "points": rel,
+        "elbowed": elbowed,
+        "fixedSegments": fixed_segments,
         "startArrowhead": None,
         "endArrowhead": "arrow",
-        "startBinding": {"elementId": _eid("node", edge["from"]), "focus": 0, "gap": 4},
-        "endBinding": {"elementId": _eid("node", edge["to"]), "focus": 0, "gap": 4},
+        "startBinding": ({"elementId": _eid("node", edge["from"]), "focus": 0, "gap": 4}
+                         if bind else None),
+        "endBinding": ({"elementId": _eid("node", edge["to"]), "focus": 0, "gap": 4}
+                       if bind else None),
     })
     return el
 
@@ -779,7 +848,7 @@ def label_position(pts: list, width: float, height: float,
     # 而不肯沿着自己那条线滑开一段 —— 结果一堆标签飘在离自己那条线很远的地方，
     # 看着又乱又拥挤（实测最大偏离 **191px**），还说不清这行字到底属于哪条边。
     # 换成先滑再推、最大偏离降到 **31px**，同一张密集图上的重叠仍然是 0。
-    for extra in (0.0, 6.0, 12.0, 20.0, 30.0, 45.0, 65.0, 90.0, 120.0, 160.0):
+    for extra in (0.0, 6.0, 12.0, 20.0, 30.0, 40.0, 50.0, 65.0, 90.0, 120.0, 160.0):
         for frac in (0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82, 0.1, 0.9):
             mid, back, fwd = _midpoint_frame(pts, frac)
             directions = _candidate_directions(back, fwd)
@@ -804,7 +873,8 @@ def label_position(pts: list, width: float, height: float,
 
 
 def edge_label_element(edge: dict, index: int, obstacles: list | None = None,
-                       keepouts: list | None = None, *, presentation=None) -> dict | None:
+                       keepouts: list | None = None, *, presentation=None,
+                       prefer_source: bool = False) -> dict | None:
     """边标签：一个独立的文字元素，位置由 `label_position` 搜出来。
 
     刻意**不**绑到箭头上 —— 箭头标签在 Excalidraw 里有自己的定位规则，
@@ -819,12 +889,15 @@ def edge_label_element(edge: dict, index: int, obstacles: list | None = None,
         return None
     width = round(tm.weighted_units(label) * ctx.detail, 2)
     height = round(ctx.detail * tm.LINE_HEIGHT, 2)
-    x, y, needs_backdrop = label_position(edge["points"], width, height,
-                                          obstacles, keepouts)
-    if ctx.preset != "fit":
-        x, y, needs_backdrop = _load_sibling("readable_routing").place_label(
-            edge["points"], width, height, obstacles or [edge["points"]],
-            [(a, b, c-a, d-b) for a, b, c, d in (keepouts or [])])
+    x, y, needs_backdrop = _load_sibling("readable_routing").place_label(
+        edge["points"], width, height, obstacles or [edge["points"]],
+        [(a, b, c - a, d - b) for a, b, c, d in (keepouts or [])],
+        prefer_source=prefer_source)
+    if needs_backdrop:
+        fx, fy, f_dirty = label_position(edge["points"], width, height,
+                                         obstacles, keepouts)
+        if not f_dirty or _line_hits(fx, fy, width, height, obstacles or [edge["points"]]) < _line_hits(x, y, width, height, obstacles or [edge["points"]]):
+            x, y, needs_backdrop = fx, fy, f_dirty
     el_id = _eid("elabel", f"{edge['from']}-{edge['to']}", index)
     el = _base(el_id, "text", x, y, width, height,
                palette.CANVAS["text"], "transparent", extra={"roundness": None})
@@ -882,19 +955,22 @@ OPEN_VIEW = (1400.0, 800.0)
 OPEN_MARGIN = (60.0, 110.0, 50.0)
 
 
-def title_element(title: str | None, *, presentation=None) -> dict | None:
+def title_element(title: str | None, *, presentation=None,
+                  max_width: float | None = None) -> dict | None:
     """图标题：内容上方居中的自由文字。
 
-    与节点文字不同，标题是**不绑定容器**的自由文字（`containerId = None`）——
-    它不属于任何形状，所以 Excalidraw 不会自己重算它的位置，x/y 要算准。
-    宽度用**实际行宽**而不是断行档位：档位是给容器用的，标题按档位宽算会
-    把一个两字标题撑成 240px，白占画布。
+    当传入画布实际宽度 `max_width` 时，按画布可用宽度（至少保留最大节点档位）均衡折行，
+    避免 4000px 宽画布上的标题仍被 24 单位窄档位强行劈成两行。
     """
     ctx = L.P.resolve(presentation)
     if not title:
         return None
-    box = tm.measure(title, "", font_size=ctx.title)
-    lines = box.lines
+    if max_width is not None and max_width > 0:
+        max_units = max(tm.LARGEST_CLASS[1], max_width / max(ctx.title, 1.0))
+        lines, _forced = tm.wrap_balanced(title, max_units)
+    else:
+        box = tm.measure(title, "", font_size=ctx.title)
+        lines = list(box.lines)
     width = max(tm.weighted_units(line) for line in lines) * ctx.title
     height = len(lines) * ctx.title * tm.LINE_HEIGHT
     text = "\n".join(lines)
@@ -1004,37 +1080,145 @@ def card_elements(laid: list[dict], level: str = "tint", *, presentation=None) -
     return elements
 
 
+def _sequence_lifeline_element(nid: str, placed, bottom_y: float) -> dict:
+    """时序图参与者的竖直虚线生命线。"""
+    cx = round(placed.x + placed.width / 2.0, 2)
+    y0 = round(placed.y + placed.height, 2)
+    dy = round(max(1.0, bottom_y - y0), 2)
+    el = _base(
+        _eid("lifeline", nid), "line", cx, y0, 0.0, dy,
+        palette.frame_stroke("tint"), "transparent",
+        stroke_style="dashed", roundness=None, stroke_width=1.5, roughness=0,
+    )
+    el.update({
+        "points": [[0.0, 0.0], [0.0, dy]],
+        "startArrowhead": None,
+        "endArrowhead": None,
+        "startBinding": None,
+        "endBinding": None,
+    })
+    return el
+
+
+def _sequence_label_element(edge: dict, index: int, *, presentation=None,
+                            lifeline_xs: list[float] | None = None) -> dict | None:
+    """时序图消息标签：水平消息居中置于箭头正上方（跨多列时自动避开中间生命线），自调用置于回路右侧。"""
+    ctx = L.P.resolve(presentation)
+    label = edge.get("label")
+    if not label:
+        return None
+    width = round(tm.weighted_units(label) * ctx.detail, 2)
+    height = round(ctx.detail * tm.LINE_HEIGHT, 2)
+    pts = edge["points"]
+    if edge["from"] == edge["to"] and len(pts) >= 4:
+        x = round(pts[1][0] + 10.0, 2)
+        y = round((pts[0][1] + pts[-1][1]) / 2.0 - height / 2.0, 2)
+        align = "left"
+    else:
+        lo_x, hi_x = sorted((pts[0][0], pts[-1][0]))
+        cx = (lo_x + hi_x) / 2.0
+        x = cx - width / 2.0
+        # 跨多条生命线的长消息：若居中会压到中间某条生命线，改放进最宽的相邻子跨度中点
+        if lifeline_xs:
+            inner = sorted(lx for lx in lifeline_xs if lo_x + 1.0 < lx < hi_x - 1.0)
+            if inner and any(x - 6.0 <= lx <= x + width + 6.0 for lx in inner):
+                cuts = [lo_x] + inner + [hi_x]
+                spans = sorted(zip(cuts, cuts[1:]), key=lambda ab: -(ab[1] - ab[0]))
+                for sa, sb in spans:
+                    cand_x = (sa + sb) / 2.0 - width / 2.0
+                    if cand_x >= sa + 6.0 and cand_x + width <= sb - 6.0:
+                        x = cand_x
+                        break
+        x = round(x, 2)
+        y = round(pts[0][1] - height - 6.0, 2)
+        align = "center"
+    el_id = _eid("elabel", f"{edge['from']}-{edge['to']}", index)
+    el = _base(el_id, "text", x, y, width, height,
+               palette.CANVAS["text"], "transparent", extra={"roundness": None})
+    el["backgroundColor"] = palette.CANVAS["background"]
+    el["roundness"] = {"type": 3}
+    el.update({
+        "text": label,
+        "fontSize": ctx.detail,
+        "fontFamily": palette.CANVAS["font_family"],
+        "textAlign": align,
+        "verticalAlign": "top",
+        "containerId": None,
+        "originalText": label,
+        "lineHeight": tm.LINE_HEIGHT,
+        "baseline": round(ctx.detail * BASELINE_RATIO, 2),
+        "strokeWidth": 1,
+    })
+    return el
+
+
 def build_scene(spec: dict, result, boxes: dict,
                 icon_lookup=None, icon_height=None, *, presentation=None) -> dict:
     ctx = L.P.resolve(presentation)
     elements: list[dict] = []
-    rendered_edges = [visible_edge(edge, result.placed, boxes) for edge in result.edges]
+    is_sequence = (spec.get("type") == "sequence")
+    rendered_edges = (list(result.edges) if is_sequence
+                      else [visible_edge(edge, result.placed, boxes) for edge in result.edges])
     by_id = {n["id"]: n for n in spec.get("nodes", [])}
     # 四组样式轴解析一次，透传给每个元素（未知值在 resolve_style 里就抛错了）
     style = palette.resolve_style(spec.get("style"))
     # `detail` 以前是空壳（声明了没人读）。现在它就是信息量档位：见 layout 里
     # shows_node_detail / shows_edge_label 的说明。
     detail_level = spec.get("detail", L.DEFAULT_DETAIL)
+    lifeline_bottom = (L.sequence_lifeline_bottom(result.real_nodes(), rendered_edges)
+                       if is_sequence else None)
 
-    # 区域**第一个**进数组：它是背景，后进会盖住节点（见 region_elements）。
-    # 区域标题要在标题带里避开连线，所以这里就得把折线算出来 —— 区域虽然画在最前，
-    # 但折线本来就是 `result.edges` 里的现成数据（绝对坐标），不必等箭头那一步。
+    # 区域底框**第一个**进数组（作为背景压在节点和箭头下方）；区域标题及不透明遮罩带
+    # 在箭头之后追加到上层（借鉴 mermaid-to-excalidraw 的 TitleBand），避免跨区连线切穿标题文字。
     region_polylines = [list(edge["points"]) for edge in rendered_edges]
     regions = L.region_boxes(spec, result.placed, boxes, presentation=ctx)
+    if is_sequence and lifeline_bottom is not None and regions:
+        min_top = min(r["y"] for r in regions)
+        regions = [
+            {**r, "y": min_top,
+             "label_y": round(min_top + (r["label_y"] - r["y"]), 2),
+             "height": round(max(r["height"], lifeline_bottom + L.REGION_PAD - min_top), 2)}
+            for r in regions
+        ]
+    region_title_overlays: list[dict] = []
     for region in regions:
-        elements += region_elements(region, style, region_polylines, presentation=ctx)
-    # 区域标题也是要读的字，而它不是节点、也不是连线 —— 以前没有任何标签避让它。
-    # 用户截图里的那处鸿就是：两条边的“同步调用”压在一个区域标题「探针与门禁」上。
+        r_els = region_elements(region, style, region_polylines, presentation=ctx)
+        bg_rect = r_els[0]
+        elements.append(bg_rect)
+        for extra_el in r_els[1:]:
+            if extra_el["id"].startswith("region-label-"):
+                # 不透明贴合遮罩带（无边框、roughness=0，前缀 rtitle-bg- 不干扰 region- 判定）
+                pad_x, pad_y = 6.0, 2.0
+                band_x = max(region["x"] + 2.0, extra_el["x"] - pad_x)
+                band_w = min(region["x"] + region["width"] - 2.0 - band_x,
+                             extra_el["width"] + pad_x * 2.0)
+                region_title_overlays.append(_base(
+                    _eid("rtitle-bg", region["id"]), "rectangle",
+                    round(band_x, 2), round(extra_el["y"] - pad_y, 2),
+                    round(max(1.0, band_w), 2), round(extra_el["height"] + pad_y * 2.0, 2),
+                    "transparent", bg_rect["backgroundColor"],
+                    stroke_style="solid", roundness={"type": 3},
+                    stroke_width=0, fill_style="solid", roughness=0,
+                    extra={"groupIds": list(extra_el.get("groupIds") or [])},
+                ))
+            region_title_overlays.append(extra_el)
     region_title_boxes = [(e["x"], e["y"], e["x"] + e["width"], e["y"] + e["height"])
-                          for e in elements if e["id"].startswith("region-label-")]
+                          for e in region_title_overlays if e["id"].startswith("region-label-")]
+
+    if is_sequence and lifeline_bottom is not None:
+        for nid in by_id:
+            placed = result.placed.get(nid)
+            if placed is not None:
+                elements.append(_sequence_lifeline_element(nid, placed, lifeline_bottom))
 
     arrows_out: dict[str, list[str]] = {nid: [] for nid in by_id}
     arrows_in: dict[str, list[str]] = {nid: [] for nid in by_id}
     arrow_specs: list[tuple[dict, str]] = []
     for i, edge in enumerate(rendered_edges):
         eid = _eid("edge", f"{edge['from']}-{edge['to']}", i)
-        arrows_out.setdefault(edge["from"], []).append(eid)
-        arrows_in.setdefault(edge["to"], []).append(eid)
+        if not is_sequence:
+            arrows_out.setdefault(edge["from"], []).append(eid)
+            arrows_in.setdefault(edge["to"], []).append(eid)
         arrow_specs.append((edge, eid))
 
     for nid in by_id:
@@ -1059,36 +1243,43 @@ def build_scene(spec: dict, result, boxes: dict,
 
     # `result.edges` 里的 points **已经是绝对坐标**（`layout._points` 用的是 placed 的坐标），
     # 所以这里直接用，**不能再加一遍起点**。
-    #
-    # 以前写的是 `edge["points"][0] + p`，把一条真线平移成了另一条假线 ——
-    # 标签搜索于是一直在躲不存在的障碍：它返回的位置在自己眼里是干净的，
-    # 落到图上却压在真线上（实测某条边被压 19 个采样点）。
-    # 这就是 P3“标签压线”反复修不掉的根因。
     polylines = [list(edge["points"]) for edge in rendered_edges]
-    if ctx.preset != "fit":
+    if regions:
         polylines += _load_sibling("readable_routing").frame_lines(regions)
-    # 节点框单独传给标签搜索（`keepouts`），**不混进 `polylines`**：压到框比压到线
-    # 严重得多，打分时要分别计权（NODE_WEIGHT）。只算**真节点** —— 虚节点是布局
-    # 内部的东西，不画出来，不该把标签赶走。
     box_keepouts = [(placed.x, placed.y, placed.x + placed.width,
                      placed.y + placed.height)
                     for placed in result.real_nodes().values()]
-    # **已经放好的标签自己也是避让物。** 以前每个标签只看连线和节点，
-    # 互相不知道对方存在 —— 密集图上实测 12 个标签里 **7 对重叠**
-    # （用户的原话：“线上的文本和其他线上的文本可能会重叠”）。
-    # 重叠的两个标签谁也读不清，严重性跟压在节点框上一样，所以与节点同权。
-    # 外扩半个 `LABEL_GAP`：只求“不重叠”会贴在一起，看着一样拥挤。
     label_keepouts = list(box_keepouts) + region_title_boxes
+    lifeline_xs = ([round(p.x + p.width / 2.0, 2) for p in result.real_nodes().values()]
+                   if is_sequence else None)
     for i, (edge, _) in enumerate(arrow_specs):
-        elements.append(arrow_element(edge, i, style))
+        elements.append(arrow_element(edge, i, style, nodes_by_id=by_id,
+                                      bind=not is_sequence))
         if not L.shows_edge_label(edge, detail_level):
             continue                      # executive：摘要里不堆边标签
-        label = edge_label_element(edge, i, polylines, label_keepouts, presentation=ctx)
+        if is_sequence:
+            label = _sequence_label_element(edge, i, presentation=ctx, lifeline_xs=lifeline_xs)
+            if label is None:
+                auto = edge_kind_label(edge, detail_level)
+                if auto:
+                    label = _sequence_label_element({**edge, "label": auto}, i,
+                                                    presentation=ctx, lifeline_xs=lifeline_xs)
+            if label:
+                elements.append(label)
+            continue
+        pts_e = edge["points"]
+        edge_len = sum(math.dist(a, b) for a, b in zip(pts_e, pts_e[1:]))
+        src_box = boxes.get(edge["from"])
+        prefer_src = bool((src_box is not None and getattr(src_box, "shape", None) == "diamond")
+                          or edge_len > 450.0)
+        label = edge_label_element(edge, i, polylines, label_keepouts,
+                                   presentation=ctx, prefer_source=prefer_src)
         if label is None:
             auto = edge_kind_label(edge, detail_level)
             if auto:
                 label = edge_label_element({**edge, "label": auto}, i, polylines,
-                                           label_keepouts, presentation=ctx)
+                                           label_keepouts, presentation=ctx,
+                                           prefer_source=prefer_src)
         if label:
             elements.append(label)
             pad = LABEL_GAP / 2.0
@@ -1096,16 +1287,18 @@ def build_scene(spec: dict, result, boxes: dict,
                                    label["x"] + label["width"] + pad,
                                    label["y"] + label["height"] + pad))
 
+    # 区域标题与不透明遮罩带叠加在箭头之上，确保跨区线绝不压字
+    elements += region_title_overlays
+
     # 结论卡片（可选）：排在内容下方 —— 先于标题落位，标题居中时把卡片也算进去。
     left, top, right, bottom = scene_bounds(elements) if elements else (0, 0, 0, 0)
     elements += card_elements(L.card_rows(spec, left, right, bottom, presentation=ctx), presentation=ctx)
 
-    # 图标题最后加：它要按已排好的内容来居中，而它自己**不参与**布局。
-    # 放的位置是“内容顶边往上 TITLE_GAP”，所以不需要把别的元素往下挪 ——
-    # 标题落到 y 为负的地方没关系：下面会把视图滚到内容左上角（见 OPEN_MARGIN_*）。
-    title = title_element(spec.get("title"), presentation=ctx)
+    # 图标题最后加：按实际画布宽度（约 80%）均衡排版，避免宽图标题被窄档位硬拆两行。
+    left, top, right, _bottom = scene_bounds(elements) if elements else (0, 0, 0, 0)
+    title_max_w = max(tm.LARGEST_CLASS[1] * ctx.title, (right - left) * 0.80) if elements else None
+    title = title_element(spec.get("title"), presentation=ctx, max_width=title_max_w)
     if title is not None and elements:
-        left, top, right, _bottom = scene_bounds(elements)
         title["x"] = round(left + (right - left) / 2.0 - title["width"] / 2.0, 2)
         title["y"] = round(top - ctx.title_gap - title["height"], 2)
         elements.append(title)

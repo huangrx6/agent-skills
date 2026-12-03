@@ -360,6 +360,8 @@
           0.0
         ]
       ],
+      "elbowed": false,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -377,7 +379,7 @@
       "id": "elabel-draft-review",
       "type": "text",
       "x": 252.0,
-      "y": 1.18,
+      "y": 3.43,
       "width": 24.0,
       "height": 16.8,
       "angle": 0,
@@ -449,6 +451,8 @@
           0.0
         ]
       ],
+      "elbowed": false,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -466,7 +470,7 @@
       "id": "elabel-review-draft-1",
       "type": "text",
       "x": 240.0,
-      "y": 78.6,
+      "y": 65.57,
       "width": 48.0,
       "height": 16.8,
       "angle": 0,
@@ -538,6 +542,8 @@
           0.0
         ]
       ],
+      "elbowed": false,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -555,7 +561,7 @@
       "id": "elabel-review-published-2",
       "type": "text",
       "x": 574.0,
-      "y": 3.07,
+      "y": 16.1,
       "width": 48.0,
       "height": 16.8,
       "angle": 0,
@@ -627,6 +633,8 @@
           0.0
         ]
       ],
+      "elbowed": false,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -644,7 +652,7 @@
       "id": "elabel-published-archived-3",
       "type": "text",
       "x": 910.0,
-      "y": 13.85,
+      "y": 16.1,
       "width": 24.0,
       "height": 16.8,
       "angle": 0,

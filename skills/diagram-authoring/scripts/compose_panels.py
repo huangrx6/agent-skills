@@ -34,11 +34,13 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-PLAN_FIELDS = {"version", "layout", "gap", "padding", "panels"}
+PLAN_FIELDS = {"version", "layout", "gap", "padding", "panels", "columns", "align"}
 PANEL_FIELDS = {"name", "file"}
-LAYOUTS = ("row", "column")
+LAYOUTS = ("row", "column", "grid")
+ALIGNS = ("start", "center", "stretch")
 DEFAULT_GAP = 80.0
 DEFAULT_PADDING = 24.0
+DEFAULT_COLUMNS = 2
 
 
 def _load_sibling(name: str):
@@ -105,6 +107,17 @@ def _normalize_plan(plan: dict, base_dir: str) -> dict:
     layout = plan.get("layout", "row")
     if layout not in LAYOUTS:
         raise ValueError(f"layout 只允许 {LAYOUTS}")
+    raw_align = plan.get("align")
+    align = ("stretch" if layout == "grid" else "start") if raw_align is None else raw_align
+    if align not in ALIGNS:
+        raise ValueError(f"align 只允许 {ALIGNS}")
+    raw_cols = plan.get("columns")
+    if raw_cols is None:
+        columns = DEFAULT_COLUMNS
+    elif isinstance(raw_cols, bool) or not isinstance(raw_cols, int) or raw_cols < 1:
+        raise ValueError("columns 必须是大于等于 1 的整数")
+    else:
+        columns = raw_cols
     gap = _number(plan.get("gap"), "gap", default=DEFAULT_GAP)
     padding = _number(plan.get("padding"), "padding", default=DEFAULT_PADDING)
 
@@ -137,7 +150,14 @@ def _normalize_plan(plan: dict, base_dir: str) -> dict:
             raise ValueError(f"找不到面板文件：{file_name}")
         panels.append({"name": name, "file": file_path, "prefix": prefix})
 
-    return {"layout": layout, "gap": gap, "padding": padding, "panels": panels}
+    return {
+        "layout": layout,
+        "align": align,
+        "columns": columns,
+        "gap": gap,
+        "padding": padding,
+        "panels": panels,
+    }
 
 
 def _load_scene(path: str) -> dict:
@@ -238,6 +258,7 @@ def compose(plan: dict, base_dir: str | None = None) -> dict:
             "panel": panel,
             "elements": elements,
             "files": files,
+            "appState": scene.get("appState") or {},
             "bounds": bounds,
             "width": bounds[2] - bounds[0],
             "height": bounds[3] - bounds[1],
@@ -246,30 +267,77 @@ def compose(plan: dict, base_dir: str | None = None) -> dict:
     padding = normalized["padding"]
     gap = normalized["gap"]
     layout = normalized["layout"]
-    if layout == "row":
-        total_width = sum(scene["width"] + 2 * padding for scene in scenes) + gap * (len(scenes) - 1)
-        total_height = max(scene["height"] + 2 * padding for scene in scenes)
-    else:
-        total_width = max(scene["width"] + 2 * padding for scene in scenes)
-        total_height = sum(scene["height"] + 2 * padding for scene in scenes) + gap * (len(scenes) - 1)
+    align = normalized["align"]
+    columns = normalized["columns"]
 
     elements: list[dict] = []
     files: dict = {}
-    cursor = 0.0
     used_ids = {element["id"] for scene in scenes for element in scene["elements"]}
-    for scene in scenes:
-        outer_width = scene["width"] + 2 * padding
-        outer_height = scene["height"] + 2 * padding
-        panel_x = cursor if layout == "row" else 0.0
-        panel_y = 0.0 if layout == "row" else cursor
-        colour = _scene_bg(scene)
-        elements.append(_background(scene["panel"]["prefix"], panel_x, panel_y,
-                                    outer_width, outer_height, colour, used_ids))
-        dx = panel_x + padding - scene["bounds"][0]
-        dy = panel_y + padding - scene["bounds"][1]
-        elements.extend(_shift(scene["elements"], dx, dy))
-        files.update(scene["files"])
-        cursor += (outer_width if layout == "row" else outer_height) + gap
+    panel_bgs = [_scene_bg(scene) for scene in scenes]
+    canvas_bg = panel_bgs[0] if len(set(panel_bgs)) == 1 else "#FFFFFF"
+
+    if layout == "grid":
+        cols = min(columns, len(scenes))
+        rows_count = math.ceil(len(scenes) / cols)
+        col_widths = [0.0] * cols
+        row_heights = [0.0] * rows_count
+        for idx, scene in enumerate(scenes):
+            r, c = divmod(idx, cols)
+            col_widths[c] = max(col_widths[c], scene["width"] + 2 * padding)
+            row_heights[r] = max(row_heights[r], scene["height"] + 2 * padding)
+        total_width = sum(col_widths) + gap * max(0, cols - 1)
+        total_height = sum(row_heights) + gap * max(0, rows_count - 1)
+        col_xs = [sum(col_widths[:c]) + gap * c for c in range(cols)]
+        row_ys = [sum(row_heights[:r]) + gap * r for r in range(rows_count)]
+        for idx, scene in enumerate(scenes):
+            r, c = divmod(idx, cols)
+            raw_w = scene["width"] + 2 * padding
+            raw_h = scene["height"] + 2 * padding
+            cell_w, cell_h = col_widths[c], row_heights[r]
+            outer_w = cell_w if align == "stretch" else raw_w
+            outer_h = cell_h if align == "stretch" else raw_h
+            panel_x = col_xs[c] + ((cell_w - outer_w) / 2.0 if align == "center" else 0.0)
+            panel_y = row_ys[r] + ((cell_h - outer_h) / 2.0 if align == "center" else 0.0)
+            inner_pad_x = (outer_w - scene["width"]) / 2.0 if align == "stretch" else padding
+            elements.append(_background(scene["panel"]["prefix"], panel_x, panel_y,
+                                        outer_w, outer_h, _scene_bg(scene), used_ids))
+            dx = panel_x + inner_pad_x - scene["bounds"][0]
+            dy = panel_y + padding - scene["bounds"][1]
+            elements.extend(_shift(scene["elements"], dx, dy))
+            files.update(scene["files"])
+    else:
+        if layout == "row":
+            total_width = sum(scene["width"] + 2 * padding for scene in scenes) + gap * (len(scenes) - 1)
+            total_height = max(scene["height"] + 2 * padding for scene in scenes)
+        else:
+            total_width = max(scene["width"] + 2 * padding for scene in scenes)
+            total_height = sum(scene["height"] + 2 * padding for scene in scenes) + gap * (len(scenes) - 1)
+
+        cursor = 0.0
+        for scene in scenes:
+            raw_w = scene["width"] + 2 * padding
+            raw_h = scene["height"] + 2 * padding
+            if layout == "row":
+                outer_width = raw_w
+                outer_height = total_height if align == "stretch" else raw_h
+                panel_x = cursor
+                panel_y = (total_height - outer_height) / 2.0 if align == "center" else 0.0
+                inner_pad_x = padding
+                inner_pad_y = (outer_height - scene["height"]) / 2.0 if align == "stretch" else padding
+            else:
+                outer_width = total_width if align == "stretch" else raw_w
+                outer_height = raw_h
+                panel_x = (total_width - outer_width) / 2.0 if align == "center" else 0.0
+                panel_y = cursor
+                inner_pad_x = (outer_width - scene["width"]) / 2.0 if align == "stretch" else padding
+                inner_pad_y = padding
+            elements.append(_background(scene["panel"]["prefix"], panel_x, panel_y,
+                                        outer_width, outer_height, _scene_bg(scene), used_ids))
+            dx = panel_x + inner_pad_x - scene["bounds"][0]
+            dy = panel_y + inner_pad_y - scene["bounds"][1]
+            elements.extend(_shift(scene["elements"], dx, dy))
+            files.update(scene["files"])
+            cursor += (outer_width if layout == "row" else outer_height) + gap
 
     return {
         "type": "excalidraw",
@@ -278,7 +346,7 @@ def compose(plan: dict, base_dir: str | None = None) -> dict:
         "elements": elements,
         "appState": {
             "gridSize": None,
-            "viewBackgroundColor": "#FFFFFF",
+            "viewBackgroundColor": canvas_bg,
             "width": math.ceil(total_width),
             "height": math.ceil(total_height),
         },

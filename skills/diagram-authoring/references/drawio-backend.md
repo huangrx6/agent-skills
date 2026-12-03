@@ -29,15 +29,17 @@ python3 scripts/check_drawio.py system.drawio
 这是封闭的基础形状映射，不是 draw.io 全部云/K8s/UML/BPMN/泳道库。
 `icon` 与 Excalidraw 共用同一套 `.excalidrawlib` 素材库（自动扫描本地缓存或通过 `--library` / `库名:图标名` 指定），
 由脚本直接将矢量元素转为内联 SVG 写入 draw.io，离线即可完整显示；找不到的图标会明确报错退出，不静默丢弃。
-Excalidraw 的 hachure/cross-hatch 在这里用实心填充表达。
-`style.edges` 映射：`rounded`（默认）使用正交加 12px 圆角；`curved` 启用原生贝塞尔曲线（`curved=1`）；`sharp` 为直角正交；`straight` 为无拐角直连。
+矩形/圆角/胶囊带图标使用左对齐 `shape=label`（左图右文）；椭圆、圆柱、便签与菱形带图标保留其真实几何形状，并将内联 SVG 图标作为锁定子单元（`parent="n-<id>"`）固定在左侧，拖动节点时自动随行。
+Excalidraw 的 hachure/cross-hatch 在这里用实心填充表达；`style.corners`、`style.stroke` 与 `style.line`（`sketch`/`rough`）均同步映射到节点样式。
+`style.edges` 映射：`rounded`（默认）使用正交加 12px 圆角并启用 `jettySize=auto;orthogonalLoop=1` 防拖动回弹；`curved` 启用原生贝塞尔曲线（`curved=1`）；`sharp` 为直角正交；`straight` 为无拐角直连。边线宽按语义三档分层（`data`/`async`/`optional`/`muted` 为细线、普通为中线、`primary→primary` 主干加粗）。
+`type: "sequence"` 原生输出顶部参与者、顶底齐平的分组泳道背景、竖直虚线生命线及绝对坐标水平消息箭头（含右侧自调用回路与跨生命线净空标签避让）。
 
-区域与标题在独立锁定图层，节点保留语义属性与 detail 提示；图层顺序、页面尺寸、背景由工具生成。
+区域与标题在独立锁定图层（区域标题带不透明底色并自动避让连线），图标题按画布宽度均衡换行与 Excalidraw 保持一致；节点保留语义属性与 detail 提示；图层顺序、页面尺寸、背景由工具生成。
 节点文字按脚本折行写入；fit 保持同档字号，显式观看预设的 detail 使用较小字号。
 说明卡在主图下方按可用宽度排布：短卡保持紧凑，按短卡行宽估算超过八行时扩宽，放不下则另起一行，
 不挤成窄长框。标题加粗、正文左对齐，标题和正文留间隔，条目之间保留空行；HTML 行高与尺寸计算共用参数。
 正文作为文本转义后写入 HTML/XML，保留 `<`、`&` 等原文字面含义。长文不得靠截断或缩字解决；需移出图时先确认。
-显式观看预设复用连线与标签间隔改善，并将标签偏移写入 XML；应用重排仍可能与 Excalidraw 不同。手工改文字后须重新审查布局。
+全档位均通过 `readable_routing` 为菱形分支与长边计算贴近起点的沿边参数位置（`<mxGeometry x=... relative="1">`），显式观看预设同步写入像素偏移；应用重排仍可能与 Excalidraw 不同，手工改文字后须重新审查布局。
 `check_drawio.py` 支持未压缩和编辑器保存的压缩 XML；解压后检查相同的结构规则。
 观看检查也能读取压缩页，但嵌套相对坐标、旋转或隐式字号会明确报为不可测量，需实际渲染审查。
 
@@ -81,6 +83,7 @@ python3 dev-tools/export_drawio.py system.drawio -o system.pdf --format pdf --cr
 | `--transparent` | 源文件显式背景可能仍可见，查看回执提示 |
 
 退出码：0 成功，1 导出器失败，2 环境/参数/输入问题。
+PNG 导出后脚本会自动校验并幂等修复部分 draw.io 桌面版偶发的尾部 `IEND` 块截断问题。
 检查导出后的文字、线和页数，不能只凭 XML 自检宣称视觉通过。
 
 ## 多页同步

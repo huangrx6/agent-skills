@@ -30,6 +30,7 @@ import hashlib
 import html
 import importlib.util
 import json
+import math
 import os
 import sys
 from typing import Any
@@ -97,7 +98,37 @@ SHAPE_STYLE: dict[str, str] = {
 
 # 强调档 → 线宽。drawio 的 strokeWidth 是数值；Excalidraw 那边是 1/1.5/2 的花样，
 # 这里取整数档（同一条语义轴，两边的画法各自适配自己的渲染器）。
-EMPHASIS_STROKE_WIDTH = {"muted": 1, "normal": 2, "primary": 3}
+EMPHASIS_STROKE_WIDTH = {"muted": 1, "normal": 2, "primary": 3, "critical": 2}
+
+
+def _fmt_num(value: float) -> str:
+    """格式化 XML 数值属性：整数去 `.0`，小数保留最多两位。"""
+    rounded = round(float(value), 2)
+    return str(int(rounded)) if rounded.is_integer() else f"{rounded:g}"
+
+
+def _edge_stroke_width(edge: dict, by_id: dict[str, dict] | None, knobs: dict) -> float:
+    """三档边线宽（与 Excalidraw 后端同语义，适配 draw.io 节点边框 1/2/3 档位）：
+    - data / async / optional 或任一端 muted → 细线（基础 1 时为 1，基础 ≥2 时为 0.75x）
+    - 普通边 → 中线（基础 1 时为 1.5，基础 ≥2 时为基础值）
+    - 两端皆 primary → 主干加粗（基础 1 时为 2，基础 ≥2 时为 +0.5）
+    """
+    base = float(knobs.get("edge_width") or EDGE_STROKE_WIDTH)
+    kind = edge.get("kind") or palette.DEFAULT_EDGE_KIND
+    nodes = by_id or {}
+    src_emph = (nodes.get(edge.get("from", "")) or {}).get("emphasis", palette.DEFAULT_EMPHASIS)
+    dst_emph = (nodes.get(edge.get("to", "")) or {}).get("emphasis", palette.DEFAULT_EMPHASIS)
+    if base <= 1.25:
+        if kind in ("data", "async", "optional") or src_emph == "muted" or dst_emph == "muted":
+            return 1.0
+        if src_emph == "primary" and dst_emph == "primary":
+            return 2.0
+        return 1.5
+    if kind in ("data", "async", "optional") or src_emph == "muted" or dst_emph == "muted":
+        return max(1.0, round(base * 0.75, 2))
+    if src_emph == "primary" and dst_emph == "primary":
+        return round(base + 0.5, 2)
+    return base
 
 
 def escape_xml(text: object) -> str:
@@ -235,11 +266,16 @@ def load_icons(spec: dict, library_path: str | None = None, *, presentation=None
     return lookup, sizes, heights
 
 
-def node_cell(node: dict, placed, box, detail_level: str | None,
-              frame: Frame, *, presentation=None, icon_src: list | None = None,
-              icon_size: tuple[float, float] | None = None,
-              style: dict | None = None) -> str:
-    """一个节点 = 一个 `<UserObject>` 包着一个 mxCell（形状、内联 SVG 图标与文字都在里面）。"""
+def node_cells(node: dict, placed, box, detail_level: str | None,
+               frame: Frame, *, presentation=None, icon_src: list | None = None,
+               icon_size: tuple[float, float] | None = None,
+               style: dict | None = None) -> list[str]:
+    """一个节点 = 主 `<UserObject>` +（非矩形带图标时的）锁定子图标 cell。
+
+    矩形/圆角/胶囊带图标走原生 `shape=label`（左图右文左对齐）；
+    椭圆/圆柱/便签/菱形带图标保留真实几何形状，并用 `parent="n-<id>"` 的子图标 cell
+    固定在左侧，确保既有真实形状又不被 `shape=label` 覆盖，且拖动节点时图标随行。
+    """
     kind = node.get("kind")
     emphasis = node.get("emphasis", palette.DEFAULT_EMPHASIS)
     shape_name = box.shape
@@ -274,6 +310,7 @@ def node_cell(node: dict, placed, box, detail_level: str | None,
             colours=resolved_style.get("icons", "auto"),
         )
 
+    child_cells: list[str] = []
     if shape_name == "icon":
         parts = ["shape=label", "whiteSpace=wrap", "html=1",
                  "strokeColor=none", "fillColor=none", "align=center",
@@ -288,15 +325,21 @@ def node_cell(node: dict, placed, box, detail_level: str | None,
                       f"spacingBottom={round(L.ICON_NODE_PAD_Y)}"]
         parts += _font_colors(palette.CANVAS["text"])
     else:
-        base_shape = _shape_style(shape_name, knobs)
-        if icon_uri:
+        base_shape = _shape_style(shape_name, knobs, resolved_style)
+        use_label_shape = bool(icon_uri and shape_name in ("rect", "round", "capsule"))
+        use_child_icon = bool(icon_uri and not use_label_shape)
+        if use_label_shape:
             iw = round(icon_size[0] if icon_size else icons.ICON_HEIGHT)
             ih = round(icon_size[1] if icon_size else icons.ICON_HEIGHT)
+            pad_x = 10
             shape_part = (f"shape=label;{base_shape}" if base_shape else "shape=label")
             parts = [shape_part, "whiteSpace=wrap", "html=1",
+                     "align=left", "verticalAlign=middle",
                      f"image={icon_uri}", "imageAlign=left", "imageVerticalAlign=middle",
                      f"imageWidth={iw}", f"imageHeight={ih}",
-                     f"spacingLeft={round(iw + L.ICON_GAP)}",
+                     f"spacing={pad_x}",
+                     f"spacingLeft={round(iw + L.ICON_GAP + pad_x)}",
+                     f"spacingRight={pad_x}",
                      f"fillColor={palette.fill_for(kind, emphasis, node['id'])}",
                      f"strokeColor={stroke_color}",
                      f"strokeWidth={EMPHASIS_STROKE_WIDTH.get(emphasis, 2)}",
@@ -309,14 +352,57 @@ def node_cell(node: dict, placed, box, detail_level: str | None,
                      f"strokeWidth={EMPHASIS_STROKE_WIDTH.get(emphasis, 2)}",
                      f"fontSize={round(text.font_size * knobs['font_scale'])}",
                      f"fontFamily={knobs['font_family']}"]
+            if use_child_icon:
+                iw = round(icon_size[0] if icon_size else icons.ICON_HEIGHT, 2)
+                ih = round(icon_size[1] if icon_size else icons.ICON_HEIGHT, 2)
+                if shape_name == "ellipse":
+                    inset_x = max(18.0, round(placed.width * 0.11, 2))
+                    inset_r = inset_x
+                    top_off = 0.0
+                elif shape_name == "cylinder":
+                    inset_x = 12.0
+                    inset_r = 10.0
+                    top_off = 12.0
+                elif shape_name == "diamond":
+                    inset_x = max(20.0, round(placed.width * 0.20, 2))
+                    inset_r = inset_x
+                    top_off = 0.0
+                else:  # note
+                    inset_x = 10.0
+                    inset_r = 14.0
+                    top_off = 0.0
+                parts += ["align=left", "verticalAlign=middle",
+                          f"spacingLeft={round(inset_x + iw + L.ICON_GAP)}",
+                          f"spacingRight={round(inset_r)}"]
+                usable_h = max(ih, placed.height - top_off)
+                iy = round(top_off + (usable_h - ih) / 2.0, 2)
+                icon_style = ";".join([
+                    "shape=image", f"image={icon_uri}", "imageAspect=1",
+                    "strokeColor=none", "fillColor=none",
+                    "movable=0", "resizable=0", "editable=0",
+                    "selectable=0", "connectable=0",
+                ])
+                child_cells.append(_cell(
+                    f"icon-{node['id']}", "", icon_style,
+                    _rect_geometry(inset_x, iy, iw, ih),
+                    parent=f"n-{node['id']}",
+                ))
         parts += _font_colors(palette.text_for(kind, emphasis, node["id"]))
-        if shapes.stroke_style_for(shape_name) == "dashed":
+        stroke_kind = palette.stroke_style_of(resolved_style, shapes.stroke_style_for(shape_name))
+        if stroke_kind == "dashed":
             parts.append("dashed=1")
+        elif stroke_kind == "dotted":
+            parts += ["dashed=1", "dashPattern=2 3"]
+        line_mode = resolved_style.get("line", "straight")
+        if line_mode == "sketch":
+            parts += ["sketch=1", "curveFitting=1", "jiggle=2"]
+        elif line_mode == "rough":
+            parts += ["sketch=1", "curveFitting=1", "jiggle=3"]
     cell_style = ";".join(part for part in parts if part)
 
     geometry = _rect_geometry(frame.x(placed.x), frame.y(placed.y),
                               placed.width, placed.height)
-    return _user_object(
+    main_cell = _user_object(
         f"n-{node['id']}", label,
         # tooltip 拿 `detail`，但**档位说了不画就不放** —— `detail: executive`
         # 是用户对信息量的明示，不能从悬停里把它漏出去（声明了就得算数）。
@@ -328,16 +414,36 @@ def node_cell(node: dict, placed, box, detail_level: str | None,
                "emphasis": str(emphasis),
                "level": palette.level_for(kind, emphasis)},
         style=cell_style, geometry=geometry)
+    return [main_cell] + child_cells
 
 
-def _shape_style(shape_name: str, knobs: dict) -> str:
-    """形状 → drawio style，并把**方案的圆角**接进去。
+def node_cell(node: dict, placed, box, detail_level: str | None,
+              frame: Frame, *, presentation=None, icon_src: list | None = None,
+              icon_size: tuple[float, float] | None = None,
+              style: dict | None = None) -> str:
+    """兼容旧单字符串返回接口（返回主节点 cell，必要时拼入子图标 cell）。"""
+    return "\n".join(node_cells(
+        node, placed, box, detail_level, frame,
+        presentation=presentation, icon_src=icon_src,
+        icon_size=icon_size, style=style,
+    ))
+
+
+def _shape_style(shape_name: str, knobs: dict, resolved_style: dict | None = None) -> str:
+    """形状 → drawio style，并接入方案圆角与显式 `style.corners` 覆盖。
 
     `round` 的圆角幅度是方案的一部分（经典企业扁平 4%、工程文档风 8%、黑白/蓝图 0%）——
-    所以不能像第一版那样把它写死在 `SHAPE_STYLE` 里。胶囊的 `arcSize=50`（两端半圆）
-    是**形状身份**而不是风格，不跟着方案走。
+    若规格显式写了 `style.corners`（`sharp` / `round`），则在矩形/圆角矩形上覆盖方案默认值。
+    胶囊的 `arcSize=50`（两端半圆）是形状身份，不跟着覆盖。
     """
     base = SHAPE_STYLE[shape_name]
+    corners = (resolved_style or {}).get("corners", "shape")
+    if shape_name in ("rect", "round") and corners != "shape":
+        if corners == "sharp":
+            return "rounded=0"
+        if corners == "round":
+            arc = max(knobs.get("arc") or 0, 8)
+            return f"rounded=1;arcSize={arc}"
     if not base.startswith("rounded=1"):
         return base
     arc = knobs.get("arc") or 0          # `knobs()` 保证这里是 int（方案自己的数）
@@ -407,7 +513,8 @@ def region_cells(region: dict, style: dict | None, frame: Frame,
     if region.get("label"):
         label_style = ";".join([
             "text", "html=1", "align=center", "verticalAlign=middle",
-            "strokeColor=none", "fillColor=none",
+            "rounded=1", "spacingLeft=6", "spacingRight=6",
+            "strokeColor=none", f"fillColor={colors['fill']}",
             "locked=1", "movable=0", "resizable=0", "editable=0",
             # 标题的颜色走**层级描边色**（和 Excalidraw 后端同一个取值），
             # 不加粗 —— 那边的视觉重量来自字号（20，比节点大一步）与颜色，不是粗体。
@@ -417,8 +524,8 @@ def region_cells(region: dict, style: dict | None, frame: Frame,
         ])
         width = region["label_width"]
         label_x, label_y = region["label_x"] - width / 2.0, region["label_y"]
-        if L.P.resolve(presentation).preset != "fit":
-            label_x, label_y, _ = _load_sibling("readable_routing").place_region_title(region, polylines or [])
+        if polylines:
+            label_x, label_y, _ = _load_sibling("readable_routing").place_region_title(region, polylines)
         cells.append(_cell(
             f"region-label-{region['id']}", label_value(list(region["label_lines"])),
             label_style,
@@ -492,18 +599,71 @@ def _drawio_edge_routing_parts(edge_routing: str, inner: list) -> list[str]:
     if edge_routing == "curved":
         if len(inner) <= 1:
             return ["edgeStyle=none", "curved=1", "rounded=1"]
-        return ["edgeStyle=orthogonalEdgeStyle", "curved=1", "rounded=1"]
+        return ["edgeStyle=orthogonalEdgeStyle", "curved=1", "rounded=1", "jettySize=auto", "orthogonalLoop=1"]
     if edge_routing == "straight":
         return ["edgeStyle=none", "rounded=0"]
     if edge_routing == "sharp":
-        return ["edgeStyle=orthogonalEdgeStyle", "rounded=0"]
-    # 默认 rounded：正交路线 + 12px 柔和圆角
-    return ["edgeStyle=orthogonalEdgeStyle", "rounded=1", "arcSize=12"]
+        return ["edgeStyle=orthogonalEdgeStyle", "rounded=0", "jettySize=auto", "orthogonalLoop=1"]
+    # 默认 rounded：正交路线 + 12px 柔和圆角 + 自动端点防锯齿短腿
+    return ["edgeStyle=orthogonalEdgeStyle", "rounded=1", "arcSize=12", "jettySize=auto", "orthogonalLoop=1"]
+
+
+def _orient_polyline(edge: dict, placed: dict) -> list[tuple[float, float]]:
+    """把边的折线按 `from -> to` 顺序排正，使参数坐标 -1 恒对应起点、+1 恒对应终点。"""
+    pts = [(float(x), float(y)) for x, y in (edge.get("points") or [])]
+    if len(pts) < 2:
+        return pts
+    src, dst = edge["from"], edge["to"]
+    ps, pd = placed.get(src), placed.get(dst)
+    if ps is None or pd is None:
+        return pts
+    cs = (ps.x + ps.width / 2.0, ps.y + ps.height / 2.0)
+    cd = (pd.x + pd.width / 2.0, pd.y + pd.height / 2.0)
+    if (pts[0][0] - cs[0]) ** 2 + (pts[0][1] - cs[1]) ** 2 > (pts[0][0] - cd[0]) ** 2 + (pts[0][1] - cd[1]) ** 2:
+        pts.reverse()
+    return pts
+
+
+def _project_label_to_edge(pts: list[tuple[float, float]], lx: float, ly: float
+                           ) -> tuple[float, float, float, float]:
+    """将标签中心 (lx, ly) 投影到折线上，返回 (rel_x, perp_y, dx, dy)：
+    - `rel_x` ∈ [-0.85, 0.85] 为 draw.io `<mxGeometry x=... relative="1">` 沿边参数位置
+    - `perp_y` 为有符号法向像素偏移（用于 fit 档免 `<mxPoint as="offset"/>` 定位）
+    - `(dx, dy)` 为相对投影点的像素偏移（用于显式预设的 `<mxPoint as="offset"/>`）
+    """
+    seg_lens = [math.dist(a, b) for a, b in zip(pts, pts[1:])]
+    total = sum(seg_lens)
+    if total <= 1e-6:
+        return (0.0, 0.0, 0.0, 0.0)
+    best_dist2 = float("inf")
+    best_s = total / 2.0
+    best_proj = pts[0]
+    best_perp = 0.0
+    acc = 0.0
+    for (ax, ay), (bx, by), slen in zip(pts, pts[1:], seg_lens):
+        if slen <= 1e-6:
+            continue
+        vx, vy = bx - ax, by - ay
+        t = max(0.0, min(1.0, ((lx - ax) * vx + (ly - ay) * vy) / (slen * slen)))
+        px, py = ax + t * vx, ay + t * vy
+        d2 = (lx - px) ** 2 + (ly - py) ** 2
+        if d2 < best_dist2:
+            best_dist2 = d2
+            best_s = acc + t * slen
+            best_proj = (px, py)
+            # 法向符号：左手侧为负、右手侧为正，符合 mxGraph 边标签 y 偏移习惯
+            cross = (vx * (ly - py) - vy * (lx - px)) / slen
+            best_perp = max(-18.0, min(18.0, cross))
+        acc += slen
+    rel_x = max(-0.85, min(0.85, (2.0 * best_s / total) - 1.0))
+    return (round(rel_x, 3), round(best_perp, 2),
+            round(lx - best_proj[0], 2), round(ly - best_proj[1], 2))
 
 
 def edge_cell(edge: dict, index: int, placed: dict,
               detail_level: str | None, frame: Frame, *, presentation=None,
-              label_offset=None, style: dict | None = None) -> str:
+              label_offset=None, label_pos: tuple[float, float] | None = None,
+              style: dict | None = None, by_id: dict[str, dict] | None = None) -> str:
     src, dst, (ex, ey), (nx, ny), inner = edge_path(edge, placed)
     kind = edge.get("kind") or palette.DEFAULT_EDGE_KIND
     spec = palette.EDGE_KINDS.get(kind, palette.EDGE_KINDS[palette.DEFAULT_EDGE_KIND])
@@ -511,12 +671,13 @@ def edge_cell(edge: dict, index: int, placed: dict,
     edge_routing = palette.edge_style_of(style)
 
     knobs = palette.knobs()
+    stroke_w = _edge_stroke_width(edge, by_id, knobs)
     style_parts = [
         *_drawio_edge_routing_parts(edge_routing, inner),
         "html=1",
         f"endArrow={knobs.get('arrow') or 'classic'}", "endFill=1",
         f"strokeColor={palette.edge_stroke_for(edge)}",
-        f"strokeWidth={knobs.get('edge_width') or EDGE_STROKE_WIDTH}",
+        f"strokeWidth={_fmt_num(stroke_w)}",
         f"dashed={'1' if spec['style'] == 'dashed' else '0'}",
     ]
     style_parts += _font_colors(palette.CANVAS["text"])
@@ -532,24 +693,132 @@ def edge_cell(edge: dict, index: int, placed: dict,
         f"exitX={round(ex, 4)}", f"exitY={round(ey, 4)}", "exitPerimeter=1",
         f"entryX={round(nx, 4)}", f"entryY={round(ny, 4)}", "entryPerimeter=1",
     ]
+    geom_attrs = []
+    if label and label_pos is not None:
+        rx, ry = label_pos
+        if abs(rx) >= 0.01:
+            geom_attrs.append(f'x="{round(rx, 3)}"')
+        if abs(ry) >= 0.5:
+            geom_attrs.append(f'y="{round(ry, 2)}"')
+    geom_attrs.append('relative="1" as="geometry"')
+    geom_open = f"<mxGeometry {' '.join(geom_attrs)}>"
+    children: list[str] = []
     if inner:
         moved = [frame.point(point) for point in inner]
         points = "".join(f'<mxPoint x="{round(x, 2)}" y="{round(y, 2)}" />'
                          for x, y in moved)
-        geometry = ('<mxGeometry relative="1" as="geometry">'
-                    f'<Array as="points">{points}</Array></mxGeometry>')
+        children.append(f'<Array as="points">{points}</Array>')
+    if label and label_offset is not None:
+        children.append(
+            f'<mxPoint x="{round(label_offset[0], 2)}" y="{round(label_offset[1], 2)}" as="offset" />'
+        )
+    if children:
+        geometry = geom_open + "".join(children) + "</mxGeometry>"
     else:
-        geometry = '<mxGeometry relative="1" as="geometry" />'
-    if label_offset is not None:
-        offset = f'<mxPoint x="{round(label_offset[0], 2)}" y="{round(label_offset[1], 2)}" as="offset" />'
-        if inner:
-            geometry = geometry.replace('</mxGeometry>', offset + '</mxGeometry>')
-        else:
-            geometry = '<mxGeometry relative="1" as="geometry">' + offset + '</mxGeometry>'
+        geometry = geom_open[:-1] + " />"
 
     return _cell(f"e-{index}", label_value([label]) if label else "", ";".join(style_parts),
                  geometry, vertex=False, edge=True,
                  source=f"n-{src}", target=f"n-{dst}")
+
+
+def sequence_lifeline_cell(node_id: str, placed: Any, bottom_y: float, frame: Frame) -> str:
+    """draw.io 时序图参与者竖直虚线生命线。"""
+    cx = frame.x(placed.x + placed.width / 2.0)
+    y0 = frame.y(placed.y + placed.height)
+    y1 = frame.y(bottom_y)
+    style = ";".join([
+        "endArrow=none", "dashed=1", "dashPattern=6 4", "html=1",
+        f"strokeColor={palette.frame_stroke('tint')}", "strokeWidth=1.5",
+    ])
+    geometry = (
+        '<mxGeometry relative="1" as="geometry">'
+        f'<mxPoint x="{round(cx, 2)}" y="{round(y0, 2)}" as="sourcePoint" />'
+        f'<mxPoint x="{round(cx, 2)}" y="{round(y1, 2)}" as="targetPoint" />'
+        '</mxGeometry>'
+    )
+    return _cell(f"lifeline-{node_id}", "", style, geometry, vertex=False, edge=True)
+
+
+def sequence_edge_cell(edge: dict, index: int, detail_level: str, frame: Frame,
+                       *, presentation=None, lifeline_xs: list[float] | None = None,
+                       by_id: dict[str, dict] | None = None) -> str:
+    """draw.io 时序图水平消息箭头（绝对起止坐标 + 跨生命线净空标签避让 + 自调用右置标签）。"""
+    pts = edge["points"]
+    kind = edge.get("kind") or palette.DEFAULT_EDGE_KIND
+    spec = palette.EDGE_KINDS.get(kind, palette.EDGE_KINDS[palette.DEFAULT_EDGE_KIND])
+    label = edge_label(edge, detail_level)
+    knobs = palette.knobs()
+    ctx = L.P.resolve(presentation)
+    is_self = (edge.get("from") == edge.get("to") and len(pts) >= 4)
+    stroke_w = _edge_stroke_width(edge, by_id, knobs)
+    style_parts = [
+        "edgeStyle=none" if len(pts) == 2 else "edgeStyle=orthogonalEdgeStyle;rounded=0",
+        "html=1",
+        f"endArrow={knobs.get('arrow') or 'classic'}", "endFill=1",
+        f"strokeColor={palette.edge_stroke_for(edge)}",
+        f"strokeWidth={_fmt_num(stroke_w)}",
+        f"dashed={'1' if spec['style'] == 'dashed' else '0'}",
+    ]
+    style_parts += _font_colors(palette.CANVAS["text"])
+    if label:
+        style_parts += [
+            f"fontSize={round(ctx.detail * (knobs.get('font_scale') or 1.0))}",
+            f"fontFamily={knobs['font_family']}",
+            f"labelBackgroundColor={palette.CANVAS['background']}",
+        ]
+        if is_self:
+            style_parts += ["align=left", "verticalAlign=middle", "spacingLeft=4"]
+        else:
+            style_parts.append("verticalAlign=bottom")
+    else:
+        style_parts.append("noLabel=1")
+
+    sx, sy = frame.point(pts[0])
+    tx, ty = frame.point(pts[-1])
+    inner_xml = ""
+    if len(pts) > 2:
+        inner_pts = "".join(
+            f'<mxPoint x="{round(frame.x(p[0]), 2)}" y="{round(frame.y(p[1]), 2)}" />'
+            for p in pts[1:-1]
+        )
+        inner_xml = f'<Array as="points">{inner_pts}</Array>'
+
+    # 跨多条生命线的水平消息：若居中会压到中间生命线，把参数位置 x 移到最宽净空子跨度中点
+    rel_x_attr = ""
+    if label and not is_self and len(pts) == 2 and lifeline_xs:
+        x0, x1 = float(pts[0][0]), float(pts[-1][0])
+        lo_x, hi_x = sorted((x0, x1))
+        span = x1 - x0
+        if abs(span) > 1e-6:
+            width = tm.weighted_units(label) * ctx.detail
+            cx = (lo_x + hi_x) / 2.0
+            inner_lx = sorted(lx for lx in lifeline_xs if lo_x + 1.0 < lx < hi_x - 1.0)
+            if inner_lx and any(cx - width / 2.0 - 6.0 <= lx <= cx + width / 2.0 + 6.0 for lx in inner_lx):
+                cuts = [lo_x] + inner_lx + [hi_x]
+                spans = sorted(zip(cuts, cuts[1:]), key=lambda ab: -(ab[1] - ab[0]))
+                for sa, sb in spans:
+                    cand_cx = (sa + sb) / 2.0
+                    if cand_cx - width / 2.0 >= sa + 6.0 and cand_cx + width / 2.0 <= sb - 6.0:
+                        rel_x = max(-0.85, min(0.85, 2.0 * (cand_cx - x0) / span - 1.0))
+                        if abs(rel_x) >= 0.01:
+                            rel_x_attr = f'x="{round(rel_x, 3)}" '
+                        break
+
+    if label and is_self:
+        offset_xml = '<mxPoint x="10" y="0" as="offset" />'
+    elif label and len(pts) == 2:
+        offset_xml = '<mxPoint x="0" y="-6" as="offset" />'
+    else:
+        offset_xml = ""
+    geometry = (
+        f'<mxGeometry {rel_x_attr}relative="1" as="geometry">'
+        f'<mxPoint x="{round(sx, 2)}" y="{round(sy, 2)}" as="sourcePoint" />'
+        f'<mxPoint x="{round(tx, 2)}" y="{round(ty, 2)}" as="targetPoint" />'
+        f'{inner_xml}{offset_xml}</mxGeometry>'
+    )
+    return _cell(f"e-{index}", label_value([label]) if label else "", ";".join(style_parts),
+                 geometry, vertex=False, edge=True)
 
 
 def content_bounds(result: Any, regions: list[dict]) -> tuple[float, float, float, float]:
@@ -562,6 +831,17 @@ def content_bounds(result: Any, regions: list[dict]) -> tuple[float, float, floa
             max(r[0] + r[2] for r in rects), max(r[1] + r[3] for r in rects))
 
 
+def _title_lines(title: str, bounds: tuple[float, float, float, float] | None, ctx: Any) -> list[str]:
+    """画布感知的标题折行（与 `emit_excalidraw.title_element` 同源公式，保证两后端折行一致）。"""
+    canvas_w = max(0.0, bounds[2] - bounds[0]) if bounds else 0.0
+    if canvas_w > 0:
+        max_w = max(tm.LARGEST_CLASS[1] * ctx.title, canvas_w * 0.80)
+        max_units = max(tm.LARGEST_CLASS[1], max_w / max(ctx.title, 1.0))
+        lines, _forced = tm.wrap_balanced(title, max_units)
+        return list(lines)
+    return list(tm.measure(title, "", font_size=ctx.title).lines)
+
+
 def title_rect(title: str | None, bounds: tuple[float, float, float, float], *, presentation=None
                ) -> tuple[float, float, float, float] | None:
     """图标题的矩形：居中于内容上方，离内容顶边 `ctx.title_gap`。
@@ -572,8 +852,7 @@ def title_rect(title: str | None, bounds: tuple[float, float, float, float], *, 
     ctx = L.P.resolve(presentation)
     if not title:
         return None
-    box = tm.measure(title, "", font_size=ctx.title)
-    lines = list(box.lines)
+    lines = _title_lines(title, bounds, ctx)
     width = max([tm.weighted_units(line) for line in lines] or [0.0]) * ctx.title
     height = len(lines) * ctx.title * tm.LINE_HEIGHT
     left, top, right = bounds[0], bounds[1], bounds[2]
@@ -582,7 +861,8 @@ def title_rect(title: str | None, bounds: tuple[float, float, float, float], *, 
 
 
 def title_cell(title: str, rect: tuple[float, float, float, float],
-               frame: Frame, *, presentation=None) -> str:
+               frame: Frame, *, presentation=None,
+               bounds: tuple[float, float, float, float] | None = None) -> str:
     """标题是一个**自由文字** cell（不属于任何形状）。
 
     ⚠️ 必须画在画布上，不能只写进 `<diagram name=...>` —— 那只是页签的名字，
@@ -590,7 +870,7 @@ def title_cell(title: str, rect: tuple[float, float, float, float],
     Excalidraw 侧 6/6 张图都有标题，drawio 侧一张都没有。
     """
     ctx = L.P.resolve(presentation)
-    box = tm.measure(title, "", font_size=ctx.title)
+    lines = _title_lines(title, bounds, ctx)
     knobs = palette.knobs()
     style = ";".join([
         "text", "html=1", "align=center", "verticalAlign=middle",
@@ -601,7 +881,7 @@ def title_cell(title: str, rect: tuple[float, float, float, float],
         f"fontSize={round(ctx.title * (knobs.get('font_scale') or 1.0))}",
         f"fontFamily={knobs['font_family']}",
     ])
-    return _cell("diagram-title", label_value(list(box.lines)), style,
+    return _cell("diagram-title", label_value(lines), style,
                  _rect_geometry(frame.x(rect[0]), frame.y(rect[1]),
                                 rect[2], rect[3]))
 
@@ -653,18 +933,34 @@ def build_page(spec: dict, result: Any, boxes: dict,
     ctx = L.P.resolve(presentation)
     style = palette.resolve_style(spec.get("style"))
     level = detail_level if detail_level is not None else spec.get("detail", L.DEFAULT_DETAIL)
+    is_sequence = (spec.get("type") == "sequence")
+    lifeline_bottom = (L.sequence_lifeline_bottom(result.real_nodes(), result.edges)
+                       if is_sequence else None)
     regions = L.region_boxes(spec, result.placed, boxes, presentation=ctx)
+    if is_sequence and lifeline_bottom is not None and regions:
+        min_top = min(r["y"] for r in regions)
+        regions = [
+            {**r, "y": min_top,
+             "label_y": round(min_top + (r["label_y"] - r["y"]), 2),
+             "height": round(max(r["height"], lifeline_bottom + L.REGION_PAD - min_top), 2)}
+            for r in regions
+        ]
     title = spec.get("title")
     bounds = content_bounds(result, regions)
+    if is_sequence and lifeline_bottom is not None:
+        bounds = (bounds[0], bounds[1], bounds[2], max(bounds[3], lifeline_bottom))
     rect = title_rect(title, bounds, presentation=ctx)
     cards = L.card_rows(spec, bounds[0], bounds[2], bounds[3], presentation=ctx)
     card_rects = [(c["x"], c["y"], c["width"], c["height"]) for c in cards]
-    frame = Frame(result, regions,
-                  [r for r in ([rect] if rect else []) + card_rects if r])
+    extra_rects = [r for r in ([rect] if rect else []) + card_rects if r]
+    if is_sequence and lifeline_bottom is not None:
+        extra_rects.append((bounds[0], bounds[1], max(1.0, bounds[2] - bounds[0]),
+                            max(1.0, lifeline_bottom - bounds[1])))
+    frame = Frame(result, regions, extra_rects)
 
     by_id = {node["id"]: node for node in spec.get("nodes", [])}
     lines = [e["points"] for e in result.edges]
-    router = _load_sibling("readable_routing") if ctx.preset != "fit" else None
+    router = _load_sibling("readable_routing") if not is_sequence else None
     keepouts = [(p.x, p.y, p.width, p.height) for p in result.real_nodes().values()]
     label_lines: list = []
     if router:
@@ -677,7 +973,15 @@ def build_page(spec: dict, result: Any, boxes: dict,
     # 区域先进：drawio 里**后面的元素压在前面的上面**，所以背景必须先写。
     for region in regions:
         body += region_cells(region, style, frame, parent=REGION_LAYER,
-                             polylines=lines, presentation=ctx)
+                             polylines=lines if not is_sequence else None,
+                             presentation=ctx)
+    lifeline_xs: list[float] = []
+    if is_sequence and lifeline_bottom is not None:
+        for node_id in by_id:
+            placed = result.placed.get(node_id)
+            if placed is not None:
+                lifeline_xs.append(placed.x + placed.width / 2.0)
+                body.append(sequence_lifeline_cell(node_id, placed, lifeline_bottom, frame))
     for node_id, placed in result.placed.items():
         if node_id not in by_id:
             continue          # 虚节点（为折线插入的），drawio 里不需要画出来
@@ -685,25 +989,42 @@ def build_page(spec: dict, result: Any, boxes: dict,
         icon_name = node.get("icon")
         icon_src = (icon_lookup or {}).get(icon_name) if icon_name else None
         icon_size = (icon_sizes or {}).get(node_id) if icon_name else None
-        body.append(node_cell(node, placed, boxes[node_id], level, frame,
-                              presentation=ctx, icon_src=icon_src,
-                              icon_size=icon_size, style=style))
+        body += node_cells(node, placed, boxes[node_id], level, frame,
+                           presentation=ctx, icon_src=icon_src,
+                           icon_size=icon_size, style=style)
     for index, edge in enumerate(result.edges):
+        if is_sequence:
+            body.append(sequence_edge_cell(edge, index, level, frame,
+                                           presentation=ctx,
+                                           lifeline_xs=lifeline_xs, by_id=by_id))
+            continue
         offset = None
+        label_pos = None
         label = edge_label(edge, level)
         if router and label:
             size = ctx.detail * (palette.knobs().get("font_scale") or 1.0)
             width, height = tm.weighted_units(label) * size, size * tm.LINE_HEIGHT
-            x, y, _ = router.place_label(edge["points"], width, height, label_lines, keepouts)
-            centre = router.path_midpoint(edge["points"])
-            offset = (x + width / 2 - centre[0], y + height / 2 - centre[1])
+            pts_e = _orient_polyline(edge, result.placed)
+            edge_len = sum(math.dist(a, b) for a, b in zip(pts_e, pts_e[1:]))
+            src_box = boxes.get(edge["from"])
+            prefer_src = bool((src_box is not None and getattr(src_box, "shape", None) == "diamond")
+                              or edge_len > 450.0)
+            x, y, _ = router.place_label(pts_e, width, height, label_lines, keepouts,
+                                         prefer_source=prefer_src)
+            rel_x, perp_y, dx, dy = _project_label_to_edge(pts_e, x + width / 2.0, y + height / 2.0)
+            if ctx.preset != "fit":
+                label_pos = (rel_x, 0.0)
+                offset = (dx, dy)
+            else:
+                label_pos = (rel_x, perp_y)
             keepouts.append((x, y, width, height))
         body.append(edge_cell(edge, index, result.placed, level, frame,
-                              presentation=ctx, label_offset=offset, style=style))
+                              presentation=ctx, label_offset=offset,
+                              label_pos=label_pos, style=style, by_id=by_id))
     body += card_cells(cards, palette.knobs(), frame, presentation=ctx)
     if rect and title:
         # 标题最后加：和 Excalidraw 侧一样画在最上层（它是 chrome，不是内容）
-        body.append(title_cell(title, rect, frame, presentation=ctx))
+        body.append(title_cell(title, rect, frame, presentation=ctx, bounds=bounds))
 
     page_width = max(PAGE_WIDTH, frame.width + PAGE_PAD * 2)
     page_height = max(PAGE_HEIGHT, frame.height + PAGE_PAD * 2)

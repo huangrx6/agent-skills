@@ -332,7 +332,7 @@ def validate(spec: dict) -> Issues:
             elif e[end] not in node_ids:
                 issues.error("DANGLING_EDGE", f"{where}.{end}",
                              f"edge 指向不存在的 node {e[end]!r}")
-        if e.get("from") and e.get("from") == e.get("to"):
+        if e.get("from") and e.get("from") == e.get("to") and dtype != "sequence":
             issues.error("SELF_LOOP", where, "edge 的起点和终点是同一个节点")
         for field in ("id", "label"):
             if field in e and not isinstance(e[field], str):

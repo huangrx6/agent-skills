@@ -26,14 +26,14 @@
           <mxGeometry x="318.0" y="576.76" width="250.72" height="76.4" as="geometry" />
           </mxCell>
         </UserObject>
-        <mxCell id="e-0" value="校验" style="edgeStyle=orthogonalEdgeStyle;rounded=1;arcSize=12;html=1;endArrow=classic;endFill=1;strokeColor=#A5AAB1;strokeWidth=1;dashed=0;fontSize=12;fontFamily=Helvetica;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1.0;exitPerimeter=1;entryX=0.5;entryY=0.0;entryPerimeter=1" edge="1" source="n-request" target="n-check" parent="1">
-          <mxGeometry relative="1" as="geometry" />
+        <mxCell id="e-0" value="校验" style="edgeStyle=orthogonalEdgeStyle;rounded=1;arcSize=12;jettySize=auto;orthogonalLoop=1;html=1;endArrow=classic;endFill=1;strokeColor=#A5AAB1;strokeWidth=1.5;dashed=0;fontSize=12;fontFamily=Helvetica;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1.0;exitPerimeter=1;entryX=0.5;entryY=0.0;entryPerimeter=1" edge="1" source="n-request" target="n-check" parent="1">
+          <mxGeometry y="18.0" relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e-1" value="充足" style="edgeStyle=orthogonalEdgeStyle;rounded=1;arcSize=12;html=1;endArrow=classic;endFill=1;strokeColor=#A5AAB1;strokeWidth=1;dashed=0;fontSize=12;fontFamily=Helvetica;labelBackgroundColor=#FFFFFF;exitX=0.32;exitY=1.0;exitPerimeter=1;entryX=0.5;entryY=0.0;entryPerimeter=1" edge="1" source="n-check" target="n-accept" parent="1">
-          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="205.12" y="516.76" /><mxPoint x="126.0" y="516.76" /></Array></mxGeometry>
+        <mxCell id="e-1" value="充足" style="edgeStyle=orthogonalEdgeStyle;rounded=1;arcSize=12;jettySize=auto;orthogonalLoop=1;html=1;endArrow=classic;endFill=1;strokeColor=#A5AAB1;strokeWidth=1.5;dashed=0;fontSize=12;fontFamily=Helvetica;labelBackgroundColor=#FFFFFF;exitX=0.32;exitY=1.0;exitPerimeter=1;entryX=0.5;entryY=0.0;entryPerimeter=1" edge="1" source="n-check" target="n-accept" parent="1">
+          <mxGeometry x="-0.733" y="18.0" relative="1" as="geometry"><Array as="points"><mxPoint x="205.12" y="516.76" /><mxPoint x="126.0" y="516.76" /></Array></mxGeometry>
         </mxCell>
-        <mxCell id="e-2" value="不足" style="edgeStyle=orthogonalEdgeStyle;rounded=1;arcSize=12;html=1;endArrow=classic;endFill=1;strokeColor=#A5AAB1;strokeWidth=1;dashed=0;fontSize=12;fontFamily=Helvetica;labelBackgroundColor=#FFFFFF;exitX=0.68;exitY=1.0;exitPerimeter=1;entryX=0.5;entryY=0.0;entryPerimeter=1" edge="1" source="n-check" target="n-wait" parent="1">
-          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="364.24" y="516.76" /><mxPoint x="443.36" y="516.76" /></Array></mxGeometry>
+        <mxCell id="e-2" value="不足" style="edgeStyle=orthogonalEdgeStyle;rounded=1;arcSize=12;jettySize=auto;orthogonalLoop=1;html=1;endArrow=classic;endFill=1;strokeColor=#A5AAB1;strokeWidth=1.5;dashed=0;fontSize=12;fontFamily=Helvetica;labelBackgroundColor=#FFFFFF;exitX=0.68;exitY=1.0;exitPerimeter=1;entryX=0.5;entryY=0.0;entryPerimeter=1" edge="1" source="n-check" target="n-wait" parent="1">
+          <mxGeometry x="-0.729" y="18.0" relative="1" as="geometry"><Array as="points"><mxPoint x="364.24" y="516.76" /><mxPoint x="443.36" y="516.76" /></Array></mxGeometry>
         </mxCell>
         <mxCell id="diagram-title" value="库存校验决定接单或等待" style="text;html=1;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;locked=1;movable=0;resizable=0;fontColor=#374151;fontSize=24;fontFamily=Helvetica" vertex="1" parent="1">
           <mxGeometry x="164.36" y="24.0" width="264.0" height="33.6" as="geometry" />

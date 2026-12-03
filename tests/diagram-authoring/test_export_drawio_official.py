@@ -352,6 +352,29 @@ class TestReceipts(unittest.TestCase):
         got = D.find_binary(None)
         self.assertTrue(got is None or isinstance(got, str))
 
+    def test_repair_png_iend_is_idempotent_and_preserves_valid_png(self):
+        header = (b"\x89PNG\r\n\x1a\n"
+                  b"\x00\x00\x00\rIHDR"
+                  b"\x00\x00\x00\x10\x00\x00\x00\x10\x08\x06\x00\x00\x00\x1f\xf3\xffa")
+        with tempfile.TemporaryDirectory() as td:
+            # 1) Truncated PNG ending with dangling 00 00 00 00 length
+            p_trunc = os.path.join(td, "trunc.png")
+            with open(p_trunc, "wb") as fh:
+                fh.write(header + b"\x00\x00\x00\x00")
+            self.assertTrue(D.repair_png_iend(p_trunc))
+            with open(p_trunc, "rb") as fh:
+                repaired = fh.read()
+            self.assertEqual(repaired, header + D.PNG_IEND_CHUNK)
+            # 2) Idempotent on second call
+            self.assertFalse(D.repair_png_iend(p_trunc))
+            with open(p_trunc, "rb") as fh:
+                self.assertEqual(fh.read(), repaired)
+            # 3) Non-PNG file left untouched
+            p_txt = os.path.join(td, "not.png")
+            with open(p_txt, "wb") as fh:
+                fh.write(b"not-a-png-file-payload-1234567890")
+            self.assertFalse(D.repair_png_iend(p_txt))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -25,6 +25,7 @@ python3 dev-tools/sync_exports.py /project/diagrams/orders/orders.mmd
 | --- | --- | --- |
 | architecture / dependency / flow | flowchart LR/TB | 保留节点、关系、循环、平行边、显式标签、说明卡和分组 |
 | state | stateDiagram-v2 | 普通状态、同步转移、循环、转移标签；不自动添加初始/终止状态 |
+| sequence | sequenceDiagram | 参与者顺序、分组 `box`、同步（`->>`）/异步与可选（`-->>`）/数据（`->`）消息、自调用及 `Note over` 卡片；不区分参与者节点形状差异 |
 | mindmap / network | 暂未支持自动转换 | 不把径向/力导向图悄悄改成流程图 |
 
 - ID 映射为稳定的安全标识符；中文、保留词、标签中的引号与语法符号会转义。
@@ -64,5 +65,5 @@ python3 dev-tools/sync_exports.py /project/diagrams/orders/orders.mmd --padding 
 不支持固定宽高/PDF；不把不支持的参数静默忽略。导出失败保留旧文件并明确提示它可能过期。
 `.mmd`、`.drawio`、`.excalidraw` 如果同目录同名，会争用图片名，需先区分主题名或后端目录。
 
-官方依据：[流程图](https://mermaid.js.org/syntax/flowchart.html)、[状态图](https://mermaid.js.org/syntax/stateDiagram.html)、
+官方依据：[流程图](https://mermaid.js.org/syntax/flowchart.html)、[状态图](https://mermaid.js.org/syntax/stateDiagram.html)、[时序图](https://mermaid.js.org/syntax/sequenceDiagram.html)、
 [API](https://mermaid.js.org/config/usage.html)。文档站当前版本可能高于锁定的运行时，新增语法需实测后再启用。

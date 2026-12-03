@@ -14,9 +14,9 @@ python3 scripts/emit_excalidraw.py .source/system.diagram.json --quality showcas
 编辑器内手工调整不会自动同步回 spec，下一次生成可能覆盖它们。
 
 - 普通节点使用绑定文字，真实字体可能导致应用重新折行、撑大容器。
-- 带图标或 detail 的节点使用自由文字，并与形状归组；一个容器最多绑定一个文字元素。
-- 自由文字能保持脚本计算的位置，但手工改标签或调整框大小后不会自动重新排版。
-- `style.edges` 映射：`rounded`（默认）在每段足够长时启用平滑圆角，避免短腿出现钩子；`curved` 启用平滑曲线并优先输出 3 点自然弧线；`sharp` / `straight` 关闭倒角。
+- 带图标的带框节点采用「左图标 + 右侧左对齐文字块」整体居中（`textAlign: "left"`，文字框宽取实测可见宽），保证图标与文字在结构上零重叠、标题与说明沿同一左基线对齐，且真实中文字体略宽时只向右微扩，绝不压回图标。
+- `style.edges` 映射：`rounded`（默认）对正交多段折线启用原生 `elbowed: true` + `roundness: {"type": 2}`（横平竖直 + 柔和 90° 小圆角，避免不带 `elbowed` 时被 Excalidraw 渲染成波浪样条）；`curved` 启用平滑曲线并优先输出 3 点自然弧线；`sharp` / `straight` 关闭倒角。
+- `style.line` 默认 `straight`（`roughness: 0`），技术流程图/架构图边框、菱形与箭头更工整；需要手绘白板风格时显式设为 `sketch` 或 `rough`。微缩图标（22~36px）始终保持 `roughness: 0`、`strokeWidth: 1.5`，防止手绘抖动把小图标揉成乱线。
 
 因此布局模型通过检查之后，还要用实际编辑器或官方导出复核文字、关系和遮挡。
 

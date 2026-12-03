@@ -358,6 +358,8 @@
           155.9
         ]
       ],
+      "elbowed": true,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -374,8 +376,8 @@
     {
       "id": "elabel-app-contract",
       "type": "text",
-      "x": -62.65,
-      "y": 85.45,
+      "x": -64.0,
+      "y": 105.45,
       "width": 24.0,
       "height": 16.8,
       "angle": 0,
@@ -453,6 +455,8 @@
           155.9
         ]
       ],
+      "elbowed": true,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -469,8 +473,8 @@
     {
       "id": "elabel-app-adapter-1",
       "type": "text",
-      "x": 231.35,
-      "y": 85.45,
+      "x": 230.0,
+      "y": 105.45,
       "width": 24.0,
       "height": 16.8,
       "angle": 0,
@@ -542,6 +546,8 @@
           120.0
         ]
       ],
+      "elbowed": false,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -558,7 +564,7 @@
     {
       "id": "elabel-adapter-driver-2",
       "type": "text",
-      "x": 231.35,
+      "x": 230.0,
       "y": 313.8,
       "width": 24.0,
       "height": 16.8,

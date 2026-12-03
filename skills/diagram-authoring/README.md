@@ -1,6 +1,6 @@
 # diagram-authoring · 技术图绘制与排版
 
-> 从结构规格生成可编辑的技术图：架构、依赖、流程、状态、思维导图和网络拓扑。
+> 从结构规格生成可编辑的技术图：架构、依赖、流程、状态、时序、思维导图和网络拓扑。
 
 | 适合 | 产物 | 依赖 |
 | --- | --- | --- |
@@ -21,6 +21,7 @@
 - [质量边界](#质量边界)
 - [开发验证](#开发验证)
 - [Mermaid 与 draw.io 的补齐](#mermaid-与-drawio-的补齐)
+- [开源借鉴与致谢](#开源借鉴与致谢)
 
 </details>
 
@@ -81,9 +82,10 @@ Excalidraw/draw.io 生成器 `--preset` 支持文档、投影与打印字号/间
 
 ## 灵活布线与图标拓扑
 
-- **四种连线风格（`style.edges`）**：默认 `rounded`（正交走线 + 柔和圆角，Excalidraw 自动避开短腿钩子、draw.io 启用 12px 圆角、Mermaid 走 `monotoneX`/`monotoneY`）；需要更流畅的流程/拓扑可选 `curved`（无遮挡时输出避障校验过的自然弧线）；需要极简连线可选 `straight`；严格蓝图可选 `sharp`。
-- **对称重心与少折点路由**：分层布局自动做扇出/扇入重心均衡、对称分叉不偏斜、错位无遮挡优先走 1 折 L 型路线，同对节点间的平行/双向多条边自动并排错开。
-- **无框图标节点与共享 `.excalidrawlib` 素材库**：新增 `shape: "icon"`（图标居中放大置顶、标签居中在下方、无外框，适合网络/安全域/设备拓扑）。Excalidraw 与 draw.io 共用同一套外部 `.excalidrawlib` 素材库：不传 `--library` 时自动扫描本地全部已缓存库，支持 `"库名:图标名"` 跨库混用；draw.io 零依赖转为内联 SVG 嵌入，离线可编辑。见 [图标说明](references/icons.md)。
+- **四种连线风格（`style.edges`）**：默认 `rounded`（正交走线 + 柔和圆角，Excalidraw 启用原生 `elbowed: true` + `fixedSegments` 锁定正交路由避免拖拽回退、draw.io 启用 12px 圆角与 `jettySize=auto;orthogonalLoop=1` 防锯齿回弹、Mermaid 走 `monotoneX`/`monotoneY`）；需要更流畅的流程/拓扑可选 `curved`（无遮挡时输出避障校验过的自然弧线）；需要极简连线可选 `straight`；严格蓝图可选 `sharp`。
+- **紧凑分层、四向对齐与零交叉正交路由**：分层布局集成 Gansner Network Simplex 紧凑排层、段级 Brandes-Köpf 四向对齐、菱形三顶点自动分流、同通道无交叉轨道排序与低割边多阶段自动折栏；Excalidraw 与 draw.io 同步支持三档语义边线宽、长边/判断分支标签贴近起点（draw.io 输出沿边参数化坐标）、不透明区域标题底板与画布感知图标题均衡换行。
+- **原生时序图（`type: "sequence"`）**：Excalidraw、draw.io、Mermaid 三后端同步原生支持横向参与者、顶底齐平分组包络、竖直虚线生命线、按时间序排列的水平消息箭头、右侧自调用回路与跨生命线标签净空避让。
+- **无框图标节点与共享 `.excalidrawlib` 素材库**：新增 `shape: "icon"`（图标居中放大置顶、标签居中在下方、无外框，适合网络/安全域/设备拓扑）。Excalidraw 与 draw.io 共用同一套外部 `.excalidrawlib` 素材库：不传 `--library` 时自动扫描本地全部已缓存库，支持 `"库名:图标名"` 跨库混用；draw.io 零依赖转为内联 SVG 嵌入，非矩形节点（椭圆/圆柱/便签/菱形）保留真实形状并以锁定子图标单元随节点拖动。见 [图标说明](references/icons.md)。
 
 ## 自由配色
 
@@ -170,4 +172,14 @@ python3 dev-tools/export_mermaid.py system.mmd -o system.png --format png
 ```
 
 详见 [Mermaid 后端](references/mermaid-backend.md)。
-draw.io 支持压缩文件回读、默认名义留白 80，多页图片需显式页码，PDF 默认全部页。
+draw.io 支持压缩文件回读、默认名义留白 80、PNG 尾部 `IEND` 截断自动幂等修复，多页图片需显式页码，PDF 默认全部页。
+
+## 开源借鉴与致谢
+
+本 skill 的纯 Python 3.10+ 标准库布局引擎、质量门控与三后端序列化代码均为原创实现，同时在算法与工程打磨上借鉴了以下优秀开源项目的公开设计思路：
+
+- [`excalidraw/mermaid-to-excalidraw`](https://github.com/excalidraw/mermaid-to-excalidraw)（MIT）：Excalidraw 原生 `elbowed` 正交箭头与 `fixedSegments` 固定段思路。
+- [`dagrejs/dagre`](https://github.com/dagrejs/dagre)（MIT）：Gansner Network Simplex 紧凑排层与 Brandes-Köpf 四向对齐及 Type-1 冲突检测。
+- [`lukilabs/beautiful-mermaid`](https://github.com/lukilabs/beautiful-mermaid)（MIT）：原生时序图时间线布局与清爽排版层次。
+- [`Agents365-ai/drawio-skill`](https://github.com/Agents365-ai/drawio-skill)：draw.io CLI 导出 PNG 尾部 `IEND` 块修复与 mxGraph 正交连接实践。
+- [`coleam00/excalidraw-diagram-skill`](https://github.com/coleam00/excalidraw-diagram-skill)：三档语义线宽分层、分支/长边标签贴源放置、区域标题底板与多分支判断审稿规则。

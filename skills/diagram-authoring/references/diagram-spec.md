@@ -33,7 +33,7 @@
 | 字段 | 含义 |
 | --- | --- |
 | `intent` | 可选表达意图对象，见下节；不改变标签、布局或可见信息 |
-| `type`（必填） | `architecture` / `dependency` / `flow` / `state` / `mindmap` / `network` |
+| `type`（必填） | `architecture` / `dependency` / `flow` / `state` / `sequence` / `mindmap` / `network` |
 | `nodes`（必填） | 非空节点数组 |
 | `title` | 图标题，字符串 |
 | `edges` | 边数组；省略表示无边 |
@@ -48,7 +48,7 @@
 `architecture` / `state` 默认 LR；`dependency` / `flow` 默认 TB。
 这些默认值不是锁定值：用户说“横着/竖着”时直接写 `direction`；横向流水线、分支并排或
 16:9 幻灯片优先 LR，纵向步骤或窄栏文档优先 TB。单张图仍只有一个主轴；
-同一画布内横竖混排见 [混合方向](mixed-direction.md)。`mindmap` 用径向布局，`network` 用力导向布局。
+同一画布内横竖混排见 [混合方向](mixed-direction.md)。`sequence` 按 `nodes` 顺序横向排参与者、按 `edges` 顺序纵向排时间线消息；`mindmap` 用径向布局，`network` 用力导向布局。
 不能把算法名写成 type。
 
 ## 表达意图（可选）
@@ -77,9 +77,9 @@
 其余→round。用 diamond 表示实际判断点，用 `icon` 表示无外框图标节点（图标置顶放大、标签居中在下方，适合网络/系统拓扑与设备图），不能仅为装饰而换形状。
 `kind` 不决定重要性；默认节点均为中性，重点由 emphasis 决定。
 
-边必填 `from` / `to`，必须指向存在的节点，不接受自环；可选 `id`、`label`、`kind`。
+边必填 `from` / `to`，必须指向存在的节点；仅 `sequence` 允许自调用（`from == to`），其他图型不接受自环。可选 `id`、`label`、`kind`。
 边 kind：`sync`（默认同步实线）、`data`（数据实线）、`async` / `optional`（虚线）。
-循环流程使用不同节点间的回边，不用自己连自己的节点。
+非时序图的循环流程使用不同节点间的回边，不用自己连自己的节点。
 
 分组必填 `id`，可选 `label`、`description`、`level`、`style`。
 level 为 `neutral` / `tint` / `accent` / `critical`；至少一个节点引用该组。

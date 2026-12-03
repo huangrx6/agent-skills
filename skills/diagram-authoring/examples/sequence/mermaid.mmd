@@ -1,0 +1,23 @@
+---
+title: "API 鉴权与订单创建时序"
+config: {"theme": "base", "securityLevel": "strict", "themeVariables": {"background": "#FFFFFF", "primaryTextColor": "#1F2328", "lineColor": "#9A9C9E", "fontSize": "16px"}}
+---
+sequenceDiagram
+  participant n948fe603f61dc036b5c5 as Web 前端
+  box #E6F0FB 接入层
+    participant n9716536f62c81fe13e7c as API 网关<br/>JWT / 限流
+  end
+  box #E6F0FB 业务服务
+    participant n3eeb7e96e59ce40f9cb1 as 订单服务
+    participant n7bdc25d1694ef984782a as 订单库
+  end
+  participant nd4a2b734a5b9d5aa8ee4 as 消息队列
+  n948fe603f61dc036b5c5->>n9716536f62c81fe13e7c: 1. POST /orders（携带 Token）
+  n9716536f62c81fe13e7c->>n9716536f62c81fe13e7c: 2. 校验签名与配额
+  n9716536f62c81fe13e7c->>n3eeb7e96e59ce40f9cb1: 3. 转发创建订单
+  n3eeb7e96e59ce40f9cb1->n7bdc25d1694ef984782a: 4. 写入订单与扣减库存
+  n7bdc25d1694ef984782a-->>n3eeb7e96e59ce40f9cb1: 5. 返回订单号
+  n3eeb7e96e59ce40f9cb1-->>nd4a2b734a5b9d5aa8ee4: 6. 发布 OrderCreated 事件
+  n3eeb7e96e59ce40f9cb1-->>n9716536f62c81fe13e7c: 7. 201 Created
+  n9716536f62c81fe13e7c-->>n948fe603f61dc036b5c5: 8. 返回订单详情
+  Note over n948fe603f61dc036b5c5,nd4a2b734a5b9d5aa8ee4: 时序关键约束<br/>• 幂等键由客户端生成，网关与订单服务双层校验。<br/>• 消息事件在数据库事务提交后异步投递，不阻塞主链路返回。

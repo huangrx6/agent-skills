@@ -38,12 +38,13 @@ def emit(spec, *, colors=None):
     if report.errors:
         raise ValueError('规格不通过：' + '; '.join(str(e) for e in report.errors))
     kind = spec['type']
-    if kind not in ('architecture', 'dependency', 'flow', 'state'):
-        raise ValueError('Mermaid 生成器目前支持 architecture/dependency/flow/state；不把径向或力导向图静默改成流程图')
+    if kind not in ('architecture', 'dependency', 'flow', 'state', 'sequence'):
+        raise ValueError('Mermaid 生成器目前支持 architecture/dependency/flow/state/sequence；不把径向或力导向图静默改成流程图')
     for node in spec['nodes']:
         if any(key in node for key in ('icon', 'rank', 'pin')):
             raise ValueError(f"节点 {node['id']}：Mermaid 不支持本契约的 icon/rank/pin；请改用其他后端或明确调整规格")
     state = kind == 'state'
+    sequence = kind == 'sequence'
     if state and (spec.get('groups') or spec.get('cards') or
                   any(n.get('shape') not in (None, 'rect', 'round') for n in spec['nodes']) or
                   any(e.get('kind', 'sync') != 'sync' for e in spec.get('edges', []))):
@@ -54,6 +55,57 @@ def emit(spec, *, colors=None):
         palette.use_colors(colors, spec=spec)
     layout = load('layout')
     detail = spec.get('detail', 'standard')
+    if sequence:
+        def seq_text(val):
+            return val.replace('\r\n', ' ').replace('\n', '<br/>').replace(';', '#59;')
+        config = {'theme': 'base', 'securityLevel': 'strict',
+                  'themeVariables': {'background': palette.CANVAS['background'],
+                                     'primaryTextColor': palette.CANVAS['text'],
+                                     'lineColor': palette.ROLES['edge'], 'fontSize': '16px'}}
+        lines = ['---']
+        if spec.get('title'):
+            lines.append('title: ' + json.dumps(spec['title'], ensure_ascii=False))
+        lines += ['config: ' + json.dumps(config, ensure_ascii=False), '---', 'sequenceDiagram']
+        grouped = {g['id']: g for g in spec.get('groups', [])}
+        emitted_nodes = set()
+        for node in spec['nodes']:
+            gid = node.get('group')
+            if gid and gid in grouped:
+                if gid not in emitted_nodes:
+                    g = grouped[gid]
+                    emitted_nodes.add(gid)
+                    glabel = seq_text(g.get('label', g['id']))
+                    color = palette.group_colors(g['id'], g.get('level', 'tint'))
+                    lines.append(f'  box {color["fill"]} {glabel}')
+                    for member in spec['nodes']:
+                        if member.get('group') == gid:
+                            pid = ident(member['id'])
+                            ptext = seq_text(member['label'])
+                            if member.get('detail') and layout.shows_node_detail(member, detail):
+                                ptext += '<br/>' + seq_text(member['detail'])
+                            lines.append(f'    participant {pid} as {ptext}')
+                    lines.append('  end')
+            else:
+                pid = ident(node['id'])
+                ptext = seq_text(node['label'])
+                if node.get('detail') and layout.shows_node_detail(node, detail):
+                    ptext += '<br/>' + seq_text(node['detail'])
+                lines.append(f'  participant {pid} as {ptext}')
+        for edge in spec.get('edges', []):
+            src, dst = ident(edge['from']), ident(edge['to'])
+            ekind = edge.get('kind', 'sync')
+            arrow = '-->>' if ekind in ('async', 'optional') else ('->' if ekind == 'data' else '->>')
+            msg = edge.get('label', '') if layout.shows_edge_label(edge, detail) else ''
+            if not msg and detail == 'diagnostic' and ekind != 'sync':
+                msg = palette.EDGE_KINDS[ekind]['zh']
+            lines.append(f'  {src}{arrow}{dst}: {seq_text(msg) if msg else " "}')
+        cards = spec.get('cards', [])
+        if cards and spec['nodes']:
+            first_p, last_p = ident(spec['nodes'][0]['id']), ident(spec['nodes'][-1]['id'])
+            for card in cards:
+                note = seq_text(card['title'] + '\n' + '\n'.join('• ' + item for item in card['items']))
+                lines.append(f'  Note over {first_p},{last_p}: {note}')
+        return '\n'.join(lines) + '\n'
     direction = spec.get('direction', 'LR' if kind in ('architecture', 'state') else 'TB')
     edge_routing = palette.edge_style_of(palette.resolve_style(spec.get('style')))
     if edge_routing == 'curved':

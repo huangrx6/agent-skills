@@ -368,6 +368,8 @@
           142.92
         ]
       ],
+      "elbowed": false,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -384,8 +386,8 @@
     {
       "id": "elabel-a-b",
       "type": "text",
-      "x": 41.75,
-      "y": 94.52,
+      "x": 31.76,
+      "y": 87.88,
       "width": 24.0,
       "height": 16.8,
       "angle": 0,
@@ -457,6 +459,8 @@
           -143.62
         ]
       ],
+      "elbowed": false,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -473,8 +477,8 @@
     {
       "id": "elabel-b-c-1",
       "type": "text",
-      "x": -65.98,
-      "y": 94.18,
+      "x": -55.99,
+      "y": 87.53,
       "width": 24.0,
       "height": 16.8,
       "angle": 0,
@@ -546,6 +550,8 @@
           -143.62
         ]
       ],
+      "elbowed": false,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -562,8 +568,8 @@
     {
       "id": "elabel-c-d-2",
       "type": "text",
-      "x": -100.36,
-      "y": -133.84,
+      "x": -110.35,
+      "y": -140.49,
       "width": 24.0,
       "height": 16.8,
       "angle": 0,
@@ -635,6 +641,8 @@
           142.92
         ]
       ],
+      "elbowed": false,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -651,8 +659,8 @@
     {
       "id": "elabel-d-a-3",
       "type": "text",
-      "x": 76.13,
-      "y": -134.2,
+      "x": 86.12,
+      "y": -140.84,
       "width": 24.0,
       "height": 16.8,
       "angle": 0,
@@ -724,6 +732,8 @@
           0.0
         ]
       ],
+      "elbowed": false,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -741,7 +751,7 @@
       "id": "elabel-a-c-4",
       "type": "text",
       "x": -14.5,
-      "y": -29.05,
+      "y": -26.8,
       "width": 24.0,
       "height": 16.8,
       "angle": 0,

@@ -432,6 +432,8 @@
           -142.74
         ]
       ],
+      "elbowed": false,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -482,6 +484,8 @@
           0.0
         ]
       ],
+      "elbowed": false,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -532,6 +536,8 @@
           142.74
         ]
       ],
+      "elbowed": false,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {
@@ -582,6 +588,8 @@
           0.0
         ]
       ],
+      "elbowed": false,
+      "fixedSegments": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "startBinding": {

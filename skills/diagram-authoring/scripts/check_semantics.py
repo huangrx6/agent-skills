@@ -46,19 +46,25 @@ def check(spec: dict) -> list[dict]:
             add("unlabeled-transition", f"edges[{i}]", "状态转移没有触发事件或条件。",
                 "根据来源补充事件、条件或动作；未知时明确待确认。",
                 source=edge["from"], target=edge["to"])
+        if spec["type"] == "sequence" and not edge.get("label", "").strip():
+            add("unlabeled-message", f"edges[{i}]", "时序消息没有标明调用动作或返回内容。",
+                "补充方法名、请求或响应语义，让读者按时间轴能读懂每一步交互。",
+                source=edge["from"], target=edge["to"])
 
     for node in nodes:
         nid = node["id"]
         branches = outgoing[nid]
-        if spec["type"] == "flow" and node.get("shape") == "diamond":
-            labels = [e.get("label", "").strip() for _, e in branches]
-            if len(branches) < 2:
-                add("decision-outcomes", nid, "判断节点不足两个出向结果。",
-                    "核对是否漏分支；单一路径若并非判断，应使用动作节点。",
-                    outgoing=len(branches))
-            if any(not label for label in labels) or len(set(labels)) != len(labels):
-                add("decision-labels", nid, "判断结果缺少标签或标签重复，路径难以区分。",
-                    "按真实结果标注互相可区分的条件，不自动假定是/否。", labels=labels)
+        if node.get("shape") == "diamond":
+            distinct_targets = {e["to"] for _, e in branches}
+            if len(branches) < 2 or len(distinct_targets) < 2:
+                add("decision-outcomes", nid, "判断节点不足两个不同的出向目标。",
+                    "核对是否漏分支或两条分支误指同一目标；单一路径若并非判断，应使用动作节点。",
+                    outgoing=len(branches), distinctTargets=len(distinct_targets))
+            if spec["type"] == "flow":
+                labels = [e.get("label", "").strip() for _, e in branches]
+                if any(not label for label in labels) or len(set(labels)) != len(labels):
+                    add("decision-labels", nid, "判断结果缺少标签或标签重复，路径难以区分。",
+                        "按真实结果标注互相可区分的条件，不自动假定是/否。", labels=labels)
         if len(nodes) > 1 and nid not in connected:
             add("isolated-node", nid, "节点没有任何关系。它可能是漏连线，也可能是独立对象。",
                 "核对来源并说明其独立原因；不要自动删除节点。")

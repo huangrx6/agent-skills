@@ -166,11 +166,51 @@ class BackendEdgeStyleEmissionTests(unittest.TestCase):
         long_edge = {"from": "a", "to": "b", "points": [[0.0, 0.0], [100.0, 0.0], [100.0, 80.0]]}
         cramped_edge = {"from": "a", "to": "b", "points": [[0.0, 0.0], [18.0, 0.0], [18.0, 80.0]]}
 
-        self.assertEqual(E.arrow_element(long_edge, 0, {"edges": "rounded"})["roundness"], {"type": 2})
-        self.assertIsNone(E.arrow_element(cramped_edge, 0, {"edges": "rounded"})["roundness"])
-        self.assertEqual(E.arrow_element(cramped_edge, 0, {"edges": "curved"})["roundness"], {"type": 2})
-        self.assertIsNone(E.arrow_element(long_edge, 0, {"edges": "sharp"})["roundness"])
-        self.assertIsNone(E.arrow_element(long_edge, 0, {"edges": "straight"})["roundness"])
+        rounded_long = E.arrow_element(long_edge, 0, {"edges": "rounded"})
+        rounded_cramped = E.arrow_element(cramped_edge, 0, {"edges": "rounded"})
+        curved_cramped = E.arrow_element(cramped_edge, 0, {"edges": "curved"})
+        sharp_long = E.arrow_element(long_edge, 0, {"edges": "sharp"})
+        straight_long = E.arrow_element(long_edge, 0, {"edges": "straight"})
+
+        self.assertEqual(rounded_long["roundness"], {"type": 2})
+        self.assertTrue(rounded_long["elbowed"])
+        self.assertIsNone(rounded_cramped["roundness"])
+        self.assertTrue(rounded_cramped["elbowed"])
+        self.assertEqual(curved_cramped["roundness"], {"type": 2})
+        self.assertFalse(curved_cramped["elbowed"])
+        self.assertIsNone(sharp_long["roundness"])
+        self.assertFalse(sharp_long["elbowed"])
+        self.assertIsNone(straight_long["roundness"])
+        self.assertFalse(straight_long["elbowed"])
+
+    def test_icon_boxed_node_uses_left_aligned_text_with_zero_icon_overlap(self):
+        icon_src = [{"id": "ic1", "type": "rectangle", "x": 0, "y": 0, "width": 32, "height": 32,
+                     "strokeColor": "#000000", "backgroundColor": "transparent", "strokeWidth": 2,
+                     "roughness": 1, "opacity": 100, "groupIds": [], "frameId": None,
+                     "roundness": None, "seed": 1, "version": 1, "versionNonce": 1,
+                     "isDeleted": False, "boundElements": None, "updated": 1, "link": None, "locked": False}]
+        spec = {
+            "type": "flow",
+            "direction": "TB",
+            "nodes": [
+                {"id": "a", "label": "短标题", "detail": "这是一段很长的次要说明用于撑宽盒子校验左右对齐",
+                 "kind": "service", "icon": "demo:ic"},
+            ],
+            "edges": [],
+        }
+        boxes = L.boxes_from_spec(spec, icon_sizes={"a": (28.0, 28.0)})
+        res = L.layout(spec, boxes)
+        els = E.node_elements(spec["nodes"][0], res.placed["a"], boxes["a"], [], [], icon_src=icon_src)
+        icons_els = [e for e in els if e["id"].startswith("icon-")]
+        texts = [e for e in els if e["type"] == "text"]
+        self.assertTrue(icons_els and len(texts) == 2)
+        icon_right = max(e["x"] + e["width"] for e in icons_els)
+        for t in texts:
+            self.assertEqual(t["textAlign"], "left")
+            self.assertGreaterEqual(t["x"], icon_right + E.layout_gap() - 0.1)
+        for ic in icons_els:
+            self.assertEqual(ic["roughness"], 0)
+            self.assertEqual(ic["strokeWidth"], E.icons.ICON_STROKE_WIDTH)
 
     def test_drawio_emits_matching_edge_routing_styles(self):
         expectations = {
@@ -201,6 +241,184 @@ class BackendEdgeStyleEmissionTests(unittest.TestCase):
         for direction, mode, expected_curve in cases:
             text = M.emit(_fanout_spec(direction, mode))
             self.assertIn(f'"curve": "{expected_curve}"', text, (direction, mode))
+
+    def test_elbowed_fixed_segments_and_wide_title_and_region_backdrop(self):
+        # 4+ point rounded orthogonal arrow gets fixedSegments locking interior segments;
+        # 2-3 point or sharp/curved arrows get fixedSegments=None.
+        edge4 = {"from": "a", "to": "b", "points": [[0, 0], [0, 60], [180, 60], [180, 140]]}
+        a_round = E.arrow_element(edge4, 0, {"edges": "rounded"})
+        self.assertTrue(a_round["elbowed"])
+        self.assertEqual(a_round["fixedSegments"], [{"start": [0, 60], "end": [180, 60], "index": 2}])
+
+        a_sharp = E.arrow_element(edge4, 0, {"edges": "sharp"})
+        self.assertFalse(a_sharp["elbowed"])
+        self.assertIsNone(a_sharp["fixedSegments"])
+
+        edge3 = {"from": "a", "to": "b", "points": [[0, 0], [120, 0], [120, 90]]}
+        a_l = E.arrow_element(edge3, 0, {"edges": "rounded"})
+        self.assertTrue(a_l["elbowed"])
+        self.assertIsNone(a_l["fixedSegments"])
+
+        # Wide canvas title stays single line when max_width accommodates it
+        long_title = "全链路登录选角初始化到智能问答执行总览"
+        t_wide = E.title_element(long_title, max_width=1400.0)
+        self.assertNotIn("\n", t_wide["text"])
+
+        # Region title backdrop band sits above arrows in z-order
+        spec = {
+            "type": "flow",
+            "title": long_title,
+            "direction": "LR",
+            "groups": [{"id": "g1", "label": "阶段一"}],
+            "nodes": [
+                {"id": "a", "label": "入口", "kind": "client", "group": "g1", "emphasis": "primary"},
+                {"id": "b", "label": "核心处理", "kind": "service", "group": "g1", "emphasis": "primary"},
+                {"id": "c", "label": "落库", "kind": "data", "group": "g1"},
+            ],
+            "edges": [
+                {"from": "a", "to": "b"},
+                {"from": "b", "to": "c", "kind": "data"},
+            ],
+        }
+        scene, *_ = E.emit(spec)
+        els = scene["elements"]
+        arrow_indices = [idx for idx, el in enumerate(els) if el["type"] == "arrow"]
+        rtitle_bg_indices = [idx for idx, el in enumerate(els) if el["id"].startswith("rtitle-bg-")]
+        rlabel_indices = [idx for idx, el in enumerate(els) if el["id"].startswith("region-label-")]
+        self.assertTrue(arrow_indices and rtitle_bg_indices and rlabel_indices)
+        self.assertGreater(min(rtitle_bg_indices), max(arrow_indices))
+        self.assertGreater(min(rlabel_indices), max(arrow_indices))
+
+        # 3-tier arrow stroke width hierarchy: primary-primary (2.5), data/async (1.5)
+        arrows_by_id = {el["id"]: el for el in els if el["type"] == "arrow"}
+        ab = next(v for k, v in arrows_by_id.items() if "a-b" in k)
+        bc = next(v for k, v in arrows_by_id.items() if "b-c" in k)
+        self.assertEqual(ab["strokeWidth"], 2.5)
+        self.assertEqual(bc["strokeWidth"], 1.5)
+
+    def test_drawio_parity_stroke_hierarchy_title_backdrop_icons_and_parametric_labels(self):
+        import xml.etree.ElementTree as ET
+        import check_drawio as CKD
+
+        long_title = "全链路登录选角初始化到智能问答执行总览"
+        spec = {
+            "type": "flow",
+            "title": long_title,
+            "direction": "LR",
+            "style": {"corners": "round", "edges": "rounded", "stroke": "solid", "line": "straight"},
+            "groups": [{"id": "g1", "label": "阶段一"}],
+            "nodes": [
+                {"id": "a", "label": "入口", "kind": "client", "group": "g1", "emphasis": "primary"},
+                {"id": "d", "label": "是否有效？", "kind": "plain", "shape": "diamond", "group": "g1", "emphasis": "primary"},
+                {"id": "b", "label": "核心处理", "kind": "service", "group": "g1", "emphasis": "primary"},
+                {"id": "c", "label": "落库", "kind": "data", "group": "g1"},
+            ],
+            "edges": [
+                {"from": "a", "to": "d"},
+                {"from": "d", "to": "b", "label": "是"},
+                {"from": "d", "to": "c", "label": "异步写库", "kind": "data"},
+            ],
+        }
+        xml, _res, out, _ = D.emit(spec, scheme="classic", quality="showcase")
+        self.assertTrue(xml)
+        self.assertEqual(out.blocking, [])
+        self.assertEqual(CKD.check_text(xml), [])
+
+        root = ET.fromstring(xml)
+        # 1) Title stays single-line on wide canvas, matching Excalidraw's wrap
+        title_cell = root.find('.//mxCell[@id="diagram-title"]')
+        self.assertIsNotNone(title_cell)
+        self.assertNotIn("<br>", title_cell.get("value", ""))
+
+        # 2) Region title has opaque backdrop fill (not fillColor=none)
+        rlabel = root.find('.//mxCell[@id="region-label-g1"]')
+        self.assertIsNotNone(rlabel)
+        self.assertNotIn("fillColor=none", rlabel.get("style", ""))
+        self.assertIn("fillColor=", rlabel.get("style", ""))
+
+        # 3) 3-tier strokeWidth (1 data/async < 1.5 normal < 2 primary-primary) + orthogonal stability
+        edges = {c.get("id"): c for c in root.iter("mxCell") if c.get("edge") == "1"}
+        self.assertIn("strokeWidth=2", edges["e-0"].get("style", ""))
+        self.assertIn("strokeWidth=2", edges["e-1"].get("style", ""))
+        self.assertIn("strokeWidth=1", edges["e-2"].get("style", ""))
+        for cell in edges.values():
+            self.assertIn("jettySize=auto", cell.get("style", ""))
+            self.assertIn("orthogonalLoop=1", cell.get("style", ""))
+        # Diamond branch edges get parametric x near source (< 0) even on default fit preset
+        e1_geom = edges["e-1"].find("mxGeometry")
+        self.assertIsNotNone(e1_geom.get("x"))
+        self.assertLess(float(e1_geom.get("x")), 0.0)
+
+    def test_drawio_nonrectangular_icon_preserves_true_shape_via_child_cell(self):
+        import json
+        import os
+        import tempfile
+        import xml.etree.ElementTree as ET
+        import check_drawio as CKD
+
+        # Use a tiny inline-mocked icon library via temporary file
+        lib = {
+            "type": "excalidrawlib",
+            "version": 2,
+            "libraryItems": [{
+                "id": "db-ic",
+                "status": "published",
+                "name": "DB",
+                "elements": [
+                    {"id": "r1", "type": "rectangle", "x": 0, "y": 0, "width": 20, "height": 20,
+                     "strokeColor": "#1e293b", "backgroundColor": "transparent", "strokeWidth": 2},
+                ],
+            }],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            lib_path = os.path.join(td, "mini.excalidrawlib")
+            with open(lib_path, "w", encoding="utf-8") as fh:
+                json.dump(lib, fh)
+            spec = {
+                "type": "architecture",
+                "direction": "LR",
+                "style": {"corners": "sharp", "stroke": "dashed", "line": "sketch"},
+                "nodes": [
+                    {"id": "cli", "label": "客户端", "kind": "client", "icon": "DB"},
+                    {"id": "srv", "label": "订单服务", "kind": "service", "icon": "DB"},
+                    {"id": "db", "label": "订单库", "kind": "data", "icon": "DB"},
+                ],
+                "edges": [
+                    {"from": "cli", "to": "srv"},
+                    {"from": "srv", "to": "db", "kind": "data"},
+                ],
+            }
+            xml, _res, out, _ = D.emit(spec, library=lib_path, quality="showcase")
+            self.assertTrue(xml)
+            self.assertEqual(out.blocking, [])
+            self.assertEqual(CKD.check_text(xml), [])
+
+            root = ET.fromstring(xml)
+            # Round service node uses shape=label with left-aligned text + corners/stroke/line overrides
+            srv_cell = root.find('.//UserObject[@id="n-srv"]/mxCell')
+            srv_style = srv_cell.get("style", "")
+            self.assertIn("shape=label", srv_style)
+            self.assertIn("align=left", srv_style)
+            self.assertIn("rounded=0", srv_style)
+            self.assertIn("dashed=1", srv_style)
+            self.assertIn("sketch=1", srv_style)
+
+            # Ellipse (client) and cylinder (data) keep their TRUE shapes + child icon cells
+            cli_cell = root.find('.//UserObject[@id="n-cli"]/mxCell')
+            db_cell = root.find('.//UserObject[@id="n-db"]/mxCell')
+            self.assertIn("ellipse", cli_cell.get("style", ""))
+            self.assertNotIn("shape=label", cli_cell.get("style", ""))
+            self.assertIn("shape=cylinder3", db_cell.get("style", ""))
+            self.assertNotIn("shape=label", db_cell.get("style", ""))
+
+            cli_icon = root.find('.//mxCell[@id="icon-cli"]')
+            db_icon = root.find('.//mxCell[@id="icon-db"]')
+            self.assertIsNotNone(cli_icon)
+            self.assertEqual(cli_icon.get("parent"), "n-cli")
+            self.assertIn("shape=image", cli_icon.get("style", ""))
+            self.assertIsNotNone(db_icon)
+            self.assertEqual(db_icon.get("parent"), "n-db")
+            self.assertIn("shape=image", db_icon.get("style", ""))
 
 
 if __name__ == "__main__":

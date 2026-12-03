@@ -199,6 +199,33 @@ def _image_size(path: str) -> tuple[int, int] | None:
     return None
 
 
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PNG_IEND_CHUNK = b"\x00\x00\x00\x00IEND\xaeB`\x82"
+
+
+def repair_png_iend(path: str) -> bool:
+    """幂等修复 draw.io `-x -f png -e` 截断 PNG 尾部 IEND 块的已知缺陷。
+
+    draw.io 桌面端在带 `-e` 嵌入 XML 导出 PNG 时，偶尔会截掉最后 8 字节的 `IEND` 类型与 CRC
+    （留下悬空的 4 字节长度 `00 00 00 00`），导致严格解析器（Pillow/ImageMagick/某些浏览器）报错。
+    已完整包含 IEND 块、或非有效 PNG（无 PNG 头与 IHDR）时原样返回 False。
+    """
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return False
+    if len(data) < 24 or data[:8] != PNG_SIGNATURE or data[12:16] != b"IHDR":
+        return False
+    if data.endswith(PNG_IEND_CHUNK):
+        return False
+    if data.endswith(b"\x00\x00\x00\x00"):
+        data = data[:-4]
+    with open(path, "wb") as fh:
+        fh.write(data + PNG_IEND_CHUNK)
+    return True
+
+
 def _declares_background(source: str) -> str | None:
     """文件里是否写了**显式底色**（`background="#RRGGBB"`）。
 
@@ -318,6 +345,8 @@ def export(source: str, out: str, fmt: str = "png", scale: float = 2.0,
     receipt = {"ok": True, "binary": exe, "format": fmt,
                "out": os.path.abspath(out),
                "engine": "draw.io desktop --export (官方命令行导出)"}
+    if fmt == "png" and repair_png_iend(out):
+        receipt["png_repaired"] = True
     if fmt in ("png", "jpg"):
         size_now = _image_size(out)      # 尺寸以**产物里量到的**为准
         if size_now:

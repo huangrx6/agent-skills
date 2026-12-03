@@ -71,6 +71,16 @@ class SemanticReview(unittest.TestCase):
         self.assertIn('semantic/decision-outcomes', self.codes(spec))
         self.assertEqual(spec, original)
 
+    def test_duplicate_target_decision_triggers_outcomes_warning(self):
+        spec = graph()
+        spec['edges'] = [
+            {'from': 'a', 'to': 'b', 'label': '是'},
+            {'from': 'a', 'to': 'b', 'label': '否'},
+        ]
+        findings = [f for f in S.check(spec) if f['code'] == 'semantic/decision-outcomes']
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]['evidence']['distinctTargets'], 1)
+
     def test_unlabeled_state_transition(self):
         spec = graph('state')
         self.assertIn('semantic/unlabeled-transition', self.codes(spec))
@@ -118,8 +128,11 @@ class RouteReview(unittest.TestCase):
         self.assertEqual(set(result['pattern_candidates']), {'lifecycle', 'recovery'})
         self.assertEqual(G.recommend('解释生命周期与回滚', pattern='recovery')['recommended'], 'flow')
 
+    def test_sequence_request_routes_to_sequence(self):
+        self.assertEqual(G.recommend('画 API 时序图')['recommended'], 'sequence')
+
     def test_unsupported_type_never_becomes_supported_via_pattern(self):
-        for request in ('画 API 时序图', '审批泳道图', '数据库 ER 图'):
+        for request in ('审批泳道图', '数据库 ER 图'):
             self.assertIsNone(G.recommend(request, pattern='recovery')['recommended'])
 
     def test_audience_and_target_are_independent(self):

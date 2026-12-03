@@ -313,6 +313,7 @@ class TextBox:
     detail_font_size: float = FONT_DETAIL
     padding_x: float = PADDING_X
     padding_y: float = PADDING_Y
+    max_units: float | None = None
 
     @property
     def overflowed(self) -> bool:
@@ -326,7 +327,7 @@ class TextBox:
 
 def measure(label: str, detail: str = "", *, font_size: float = FONT_NODE,
             detail_font_size: float = FONT_DETAIL, padding_x: float = PADDING_X,
-            padding_y: float = PADDING_Y) -> TextBox:
+            padding_y: float = PADDING_Y, max_units: float | None = None) -> TextBox:
     """由文字推容器尺寸。
 
     **档位由标题与说明一起决定**（两者都折算成节点字号的等效长度，取最大值）。
@@ -345,6 +346,8 @@ def measure(label: str, detail: str = "", *, font_size: float = FONT_NODE,
     detail_units_as_node = (weighted_units(detail) * detail_font_size / font_size
                             if detail else 0.0)
     class_name, break_units = size_class_for(max(label_units, detail_units_as_node))
+    if max_units is not None:
+        break_units = max(1.0, min(break_units, max_units))
     # 用**均衡**断行（不是贪心）：行数一样，但末行不会只剩一两个字。
     # 贪心断行的末行实测出现过单个字符（"…三项都匹配才接" / "受"），
     # 用户截图里那个孤零零的 `.` 也是同一回事。
@@ -363,6 +366,7 @@ def measure(label: str, detail: str = "", *, font_size: float = FONT_NODE,
         break_units=break_units,
         font_size=font_size,
         detail_font_size=detail_font_size, padding_x=padding_x, padding_y=padding_y,
+        max_units=max_units,
         lines=tuple(lines),
         detail_lines=tuple(detail_lines),
         width=width,

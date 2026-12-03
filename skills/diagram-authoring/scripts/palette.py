@@ -89,7 +89,7 @@ STYLE_AXES: dict[str, tuple[str, ...]] = {
     "edges": EDGE_ROUTING_STYLES,
 }
 STYLE_DEFAULT = {"fill": "hachure", "stroke": "shape", "corners": "shape",
-                 "line": "sketch", "icons": "auto", "edges": "rounded"}
+                 "line": "straight", "icons": "auto", "edges": "rounded"}
 
 
 def resolve_style(raw: dict | None) -> dict:

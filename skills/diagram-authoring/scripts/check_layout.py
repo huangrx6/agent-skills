@@ -173,7 +173,8 @@ class Issue:
 
     def line(self) -> str:
         mark = "✗" if self.blocking else "·"
-        return f"{mark} {CHECK_LABEL[self.check]}：{self.where} —— {self.detail}"
+        label = CHECK_LABEL.get(self.check, "图标可读性" if self.check == "icon" else self.check)
+        return f"{mark} {label}：{self.where} —— {self.detail}"
 
 
 @dataclass
@@ -314,7 +315,8 @@ def check_text_fit(spec: dict, result: ResultT,
                            font_size=getattr(used, "font_size", tm.FONT_NODE),
                            detail_font_size=getattr(used, "detail_font_size", tm.FONT_DETAIL),
                            padding_x=getattr(used, "padding_x", tm.PADDING_X),
-                           padding_y=getattr(used, "padding_y", tm.PADDING_Y))
+                           padding_y=getattr(used, "padding_y", tm.PADDING_Y),
+                           max_units=getattr(used, "max_units", None))
         if abs(fresh.width - used.width) > TOLERANCE or abs(fresh.height - used.height) > TOLERANCE:
             out.append(Issue("text", True, nid,
                              f"落笔尺寸 {used.width:.0f}×{used.height:.0f}，"

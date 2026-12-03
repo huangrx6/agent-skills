@@ -95,6 +95,16 @@ SCENARIOS: dict[str, dict] = {
         "question": "一个中心概念怎么展开成树？",
         "include": ["第一个节点即根", "子主题按层展开", "叶子上放细节（detail）"],
     },
+    "sequence": {
+        "signals": [
+            ("时序", 14), ("时序图", 16), ("sequence", 14), ("调用时序", 16),
+            ("交互顺序", 12), ("请求响应", 10), ("生命线", 12), ("lifeline", 12),
+            ("握手", 8), ("回调", 6),
+        ],
+        "question": "多个参与者按时间顺序如何一步步交互？",
+        "include": ["nodes 按从左到右声明参与者", "edges 严格按时间顺序写每条请求/返回消息（支持自调用）",
+                    "返回或异步通知用 kind: async / optional（虚线箭头）", "每条消息写清动作或返回标签"],
+    },
 }
 
 
@@ -168,7 +178,6 @@ def recommend(scenario: str, *, pattern: str | None = None,
         raise ValueError("未知受众或输出场景")
     text = scenario.lower()
     unsupported = [name for name, signals in {
-        "sequence": ("时序图", "sequence diagram"),
         "swimlane": ("泳道图", "swimlane"),
         "er": ("er 图", "er图", "实体关系图", "er diagram"),
     }.items() if any(signal in text for signal in signals)]
