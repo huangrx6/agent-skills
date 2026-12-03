@@ -389,7 +389,7 @@ def build_docs_data(root_readme: str) -> list[dict]:
 
 在 agent 里直接描述任务，或显式点名 skill：
 
-> 使用 `$deck-authoring` 把这份材料做成演示文稿。
+> 使用 `$ppt-authoring` 把这份材料做成演示文稿。
 >
 > 使用 `$diagram-authoring` 画出带无框图标和圆角连线的网络拓扑图。
 >

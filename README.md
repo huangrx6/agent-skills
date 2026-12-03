@@ -36,7 +36,8 @@ Settings → Pages 把 Source 设为 GitHub Actions；不要手改 `docs/` 下�
 
 | Skill | 做什么 | 产出 |
 | --- | --- | --- |
-| [**deck-authoring**](skills/deck-authoring/README.md) | 从材料组织内容、设计版面与配图，用真实页面迭代 | HTML 演示 · PDF · PNG · PPTX · 视频 |
+| [**ppt-authoring**](skills/ppt-authoring/README.md) | 16:9 演示文稿全链路制作：五维视觉选样板、防返工槽位预算、四层连贯动效与混合高保真可编辑 PPTX | HTML 演示 · 可编辑 PPTX · 演示 PDF · PNG · 视频 |
+| [**pdf-authoring**](skills/pdf-authoring/README.md) | 专业文档排版与 PDF 工程四轨方案：WeasyPrint/Typst/Chrome CDP 连续滚动 PDF + 现有 PDF 提取合并与双路径填表 | 出版级 PDF · 长滚动 PDF · 表单/表格提取 |
 | [**diagram-authoring**](skills/diagram-authoring/README.md) | 把结构描述变成可编辑的技术图（7 类图型含原生时序），支持紧凑零交叉多阶段折栏、双端防拖动正交路由、三档线宽与共享 .excalidrawlib 图标 | Excalidraw · draw.io · Mermaid · PNG |
 | [**cosmic-split**](skills/cosmic-split/README.md) | 按需求、接口、页面或代码识别 COSMIC 数据移动 | 拆分表 · 自检报告 · 覆盖清单 |
 | [**email-composer**](skills/email-composer/README.md) | 起草与制作工作邮件，复用 Spec / HTML 模板 | 邮件草稿 · .eml · 模板库 |
@@ -71,7 +72,7 @@ Settings → Pages 把 Source 设为 GitHub Actions；不要手改 `docs/` 下�
 
 Obsidian 两项能力各自独立，通过笔记数据关联。
 
-例如：“使用 `$deck-authoring` 把材料做成演示文稿”、“使用 `$diagram-authoring` 画出带无框图标和圆角连线的网络拓扑图”，或“使用 `$product-spec` 把这条模糊需求整理成可验收规格书”。
+例如：“使用 `$ppt-authoring` 把材料做成演示文稿”、“使用 `$diagram-authoring` 画出带无框图标和圆角连线的网络拓扑图”，或“使用 `$product-spec` 把这条模糊需求整理成可验收规格书”。
 是否自动发现、如何显式调用，取决于使用的 Agent。
 
 ## 维护工具
@@ -187,7 +188,7 @@ agent-skills/
 
 本仓库的原创文档、工作流编排与自研脚本采用 [MIT License](LICENSE)。其中 `产品、设计与研发` 分组的 6 个工程流 skill 并非凭空撰写，而是在参考多个优秀开源 Agent Skill 项目的核心方法论后，进行了**交叉整合、去冗余合并、跨技术栈泛化与工具脚本重写**。各上游项目均按其原始开源许可在此及对应 skill 文档中公开致谢，且不将上游规则条目、内部指标或原始文件直接等同于本仓库状态。
 
-> 注：[`deck-authoring`](skills/deck-authoring/README.md#维护与借鉴) 的自由排版路线与开源生态取舍已在 [`skills/deck-authoring/references/layout-technology.md`](skills/deck-authoring/references/layout-technology.md) 单独记录；[`diagram-authoring`](skills/diagram-authoring/README.md#开源借鉴与致谢) 的纯 Python 3.10+ 标准库布局与三后端渲染引擎为原创实现，并借鉴融合了 [`excalidraw/mermaid-to-excalidraw`](https://github.com/excalidraw/mermaid-to-excalidraw)（MIT）、[`dagrejs/dagre`](https://github.com/dagrejs/dagre)（MIT）、[`lukilabs/beautiful-mermaid`](https://github.com/lukilabs/beautiful-mermaid)（MIT）、[`Agents365-ai/drawio-skill`](https://github.com/Agents365-ai/drawio-skill) 与 [`coleam00/excalidraw-diagram-skill`](https://github.com/coleam00/excalidraw-diagram-skill) 的关键算法与工程实践，同时支持标准 `.excalidrawlib` 素材格式；[`git-workflow`](skills/git-workflow/README.md#开源借鉴与致谢) 的 Python 预检引擎与发版红线为原创实现，并融合了 `obra/superpowers`、`affaan-m/everything-claude-code`、`mui/mui-public` 等仓库的工作流与防线实践，详见其 README。
+> 注：[`ppt-authoring`](skills/ppt-authoring/README.md#维护与借鉴) 的自由排版路线与开源生态取舍已在 [`skills/ppt-authoring/references/layout-technology.md`](skills/ppt-authoring/references/layout-technology.md) 单独记录；[`diagram-authoring`](skills/diagram-authoring/README.md#开源借鉴与致谢) 的纯 Python 3.10+ 标准库布局与三后端渲染引擎为原创实现，并借鉴融合了 [`excalidraw/mermaid-to-excalidraw`](https://github.com/excalidraw/mermaid-to-excalidraw)（MIT）、[`dagrejs/dagre`](https://github.com/dagrejs/dagre)（MIT）、[`lukilabs/beautiful-mermaid`](https://github.com/lukilabs/beautiful-mermaid)（MIT）、[`Agents365-ai/drawio-skill`](https://github.com/Agents365-ai/drawio-skill) 与 [`coleam00/excalidraw-diagram-skill`](https://github.com/coleam00/excalidraw-diagram-skill) 的关键算法与工程实践，同时支持标准 `.excalidrawlib` 素材格式；[`git-workflow`](skills/git-workflow/README.md#开源借鉴与致谢) 的 Python 预检引擎与发版红线为原创实现，并融合了 `obra/superpowers`、`affaan-m/everything-claude-code`、`mui/mui-public` 等仓库的工作流与防线实践，详见其 README。
 
 ### 上游参考项目与许可
 

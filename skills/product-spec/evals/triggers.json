@@ -15,6 +15,6 @@
     {"id": 9, "query": "帮我把刚才改好的功能点一遍，看看有没有 UI 状态残留和控制台报错", "should_trigger": false,
      "note": "→ ui-qa-acceptance：黑盒交互复测与验收报告"},
     {"id": 10, "query": "把这个需求的背景和路线做成一份 10 页的汇报 PPT", "should_trigger": false,
-     "note": "→ deck-authoring：演示文稿制作"}
+     "note": "→ ppt-authoring：演示文稿制作"}
   ]
 }

@@ -49,7 +49,7 @@
       "id": 9,
       "query": "做一份产品介绍的 PPT",
       "should_trigger": false,
-      "note": "→ deck-authoring：演示文稿不是邮件"
+      "note": "→ ppt-authoring：演示文稿不是邮件"
     },
     {
       "id": 10,

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>{{TITLE}}</title>
+  <style>
+    {{BASE_CSS}}
+    .report-head {
+      background: var(--pdf-surface);
+      border: 1px solid var(--pdf-border);
+      border-left: 4pt solid var(--pdf-accent);
+      border-radius: 4pt;
+      padding: 14pt 16pt;
+      margin-bottom: 14pt;
+    }
+    .report-kicker { font-size: 8.5pt; font-weight: 700; color: var(--pdf-accent); letter-spacing: 0.08em; }
+    .report-head h1 { margin: 4pt 0 4pt; font-size: 19pt; }
+    .report-meta { font-size: 8.8pt; color: var(--pdf-text-muted); }
+    {{EXTRA_CSS}}
+  </style>
+</head>
+<body data-template="report">
+  <header class="report-head">
+    <div class="report-kicker">{{KICKER}}</div>
+    <h1 class="doc-title-running">{{TITLE}}</h1>
+    <p style="margin:0 0 6pt;color:var(--pdf-text-muted);">{{SUBTITLE}}</p>
+    <div class="report-meta doc-meta-running">{{META}}</div>
+  </header>
+  {{KPI_HTML}}
+  <main class="content">
+    {{BODY_HTML}}
+  </main>
+</body>
+</html>

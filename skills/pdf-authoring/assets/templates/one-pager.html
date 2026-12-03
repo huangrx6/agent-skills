@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>{{TITLE}}</title>
+  <style>
+    {{BASE_CSS}}
+    @page { margin: 13mm 14mm 14mm 14mm; }
+    .masthead {
+      border-top: 3.5pt solid var(--pdf-ink);
+      border-bottom: 0.75pt solid var(--pdf-ink);
+      padding: 9pt 0 10pt;
+      margin-bottom: 10pt;
+    }
+    .mast-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6pt;
+      font-size: 7.8pt;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+    .mast-kicker { color: var(--pdf-accent); font-weight: 700; }
+    .mast-meta { color: var(--pdf-text-muted); }
+    .mast-title { font-size: 21pt; line-height: 1.18; margin: 0 0 5pt; }
+    .mast-sub { font-size: 9.8pt; color: var(--pdf-text-muted); margin: 0; text-align: left; }
+
+    .editorial-grid {
+      display: grid;
+      grid-template-columns: 1.82fr 0.98fr;
+      gap: 16pt;
+      align-items: start;
+    }
+    .col-main h2:first-child { margin-top: 2pt; }
+    .col-side {
+      background: var(--pdf-surface);
+      border-top: 2pt solid var(--pdf-accent);
+      padding: 10pt 11pt 12pt;
+    }
+    .col-side h2 {
+      margin-top: 0;
+      font-size: 10.5pt;
+      color: var(--pdf-accent);
+      border-bottom-color: var(--pdf-rule);
+    }
+    .col-side ul { padding-left: 1.1em; font-size: 8.8pt; line-height: 1.55; }
+    .col-side li { margin-bottom: 5pt; }
+    .side-foot {
+      margin-top: 10pt;
+      padding-top: 7pt;
+      border-top: 0.5pt solid var(--pdf-rule);
+      font-size: 8pt;
+      color: var(--pdf-text-muted);
+    }
+    {{EXTRA_CSS}}
+  </style>
+</head>
+<body data-template="one-pager" data-page-contract="exact:1">
+  <header class="masthead">
+    <div class="mast-top">
+      <span class="mast-kicker">{{KICKER}}</span>
+      <span class="mast-meta doc-meta-running">{{META}}</span>
+    </div>
+    <h1 class="mast-title doc-title-running">{{TITLE}}</h1>
+    <p class="mast-sub">{{SUBTITLE}}</p>
+  </header>
+  {{KPI_HTML}}
+  <main class="content">
+    {{BODY_HTML}}
+  </main>
+</body>
+</html>

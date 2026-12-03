@@ -49,7 +49,7 @@
       "id": 9,
       "query": "生成一份季度总结 PPT，给管理层汇报",
       "should_trigger": false,
-      "note": "→ deck-authoring：演示文稿"
+      "note": "→ ppt-authoring：演示文稿"
     },
     {
       "id": 10,

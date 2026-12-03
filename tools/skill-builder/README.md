@@ -19,7 +19,7 @@
 ```sh
 python3 tools/skill-builder/scripts/preflight.py
 python3 tools/skill-builder/scripts/preflight.py --json
-python3 tools/skill-builder/scripts/validate_skill.py skills/deck-authoring
+python3 tools/skill-builder/scripts/validate_skill.py skills/ppt-authoring
 python3 tools/skill-builder/scripts/check_pointers.py --root . skills tools
 python3 tools/skill-builder/scripts/check_leakage.py skills tools
 ```

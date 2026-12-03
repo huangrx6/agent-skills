@@ -31,7 +31,7 @@
       "id": 6,
       "query": "把这份季度总结做成一份演示文稿，二十页左右",
       "should_trigger": false,
-      "note": "→ deck-authoring：演示文稿不是结构图"
+      "note": "→ ppt-authoring：演示文稿不是结构图"
     },
     {
       "id": 7,

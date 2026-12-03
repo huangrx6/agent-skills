@@ -15,6 +15,6 @@
     {"id": 9, "query": "查一下这个迭代还有哪些缺陷没修", "should_trigger": false,
      "note": "→ pingcode：迭代与缺陷查询"},
     {"id": 10, "query": "帮我做一份工程基线整改的汇报演示", "should_trigger": false,
-     "note": "→ deck-authoring：演示文稿制作"}
+     "note": "→ ppt-authoring：演示文稿制作"}
   ]
 }

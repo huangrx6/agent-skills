@@ -36,7 +36,7 @@
 也可能过窄（用户换种说法就不触发）。唯一可靠的判据是**真跑**。
 
 需要时可给 skill 提供 `evals/triggers.json`（目前 `obsidian-wiki`、`obsidian-work`、
-`pingcode-weekly`、`deck-authoring`、`diagram-authoring` 已有，每个 5+5 条）：
+`pingcode-weekly`、`ppt-authoring`、`diagram-authoring` 已有，每个 5+5 条）：
 
 ```json
 {
@@ -58,9 +58,9 @@
 
   ```bash
   # 改哪个 skill 就跑哪个：10 条 × 3 次 = 30 次会话，几分钟出结论
-  python3 tools/trigger_run.py --skill deck-authoring
+  python3 tools/trigger_run.py --skill ppt-authoring
   # 只想验刚动过的两条边界
-  python3 tools/trigger_run.py --skill deck-authoring --ids 8,9 --reps 1
+  python3 tools/trigger_run.py --skill ppt-authoring --ids 8,9 --reps 1
   # 发布前全量（5 个 skill，150 次会话）
   python3 tools/trigger_run.py --out /tmp/all.json && python3 tools/trigger_eval.py --score /tmp/all.json
   ```

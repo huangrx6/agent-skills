@@ -12,12 +12,6 @@
       "source": "huangrx6/agent-skills",
       "sourceType": "github"
     },
-    "deck-authoring": {
-      "computedHash": "69c665d2b627194d75ca619e9c01113486142059dc542a810a151f0c36c14a29",
-      "skillPath": "skills/deck-authoring/SKILL.md",
-      "source": "huangrx6/agent-skills",
-      "sourceType": "github"
-    },
     "diagram-authoring": {
       "computedHash": "94b9cd3cbea247d9ada5059af1c42ba7b76b95ae2ec98c34d16da6176546c8ac",
       "skillPath": "skills/diagram-authoring/SKILL.md",
@@ -60,6 +54,12 @@
       "source": "huangrx6/agent-skills",
       "sourceType": "github"
     },
+    "pdf-authoring": {
+      "computedHash": "fbd6f3874731b655f1530fb7a040ff1a913e3a01a4cfb8eac9a52ddaf2b776d7",
+      "skillPath": "skills/pdf-authoring/SKILL.md",
+      "source": "huangrx6/agent-skills",
+      "sourceType": "github"
+    },
     "pingcode": {
       "computedHash": "5bf884fe5dd5503b16101293f6b26b2706c4b01f3302e6cce6ec353c0d82d2a5",
       "skillPath": "skills/pingcode/SKILL.md",
@@ -69,6 +69,12 @@
     "pingcode-weekly": {
       "computedHash": "fd86cc0721f7405efe5c72f7aa4ae81acdc692541bee0563490ec187ee79038c",
       "skillPath": "skills/pingcode-weekly/SKILL.md",
+      "source": "huangrx6/agent-skills",
+      "sourceType": "github"
+    },
+    "ppt-authoring": {
+      "computedHash": "8868abdc8e50f41ed59d8180ab13b617328c6db74367b2ecc3b611b3dc041db9",
+      "skillPath": "skills/ppt-authoring/SKILL.md",
       "source": "huangrx6/agent-skills",
       "sourceType": "github"
     },
@@ -91,7 +97,7 @@
       "sourceType": "github"
     },
     "ui-design-craft": {
-      "computedHash": "5b9405e88d67f37e1a954f07df18fe744db5e9bb9ad7e7e0055d3ddabea0188d",
+      "computedHash": "4bfc05789808097b1a35b7ef81802268951407d688bb89afcba145026a66801b",
       "skillPath": "skills/ui-design-craft/SKILL.md",
       "source": "huangrx6/agent-skills",
       "sourceType": "github"

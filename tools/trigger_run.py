@@ -10,13 +10,13 @@
 用法：
 
     python3 tools/trigger_run.py --list                     # 看有哪些用例
-    python3 tools/trigger_run.py --skill deck-authoring      # 只跑一个 skill
-    python3 tools/trigger_run.py --skill deck-authoring --ids 6,8 --reps 1   # 只验两条边界
+    python3 tools/trigger_run.py --skill ppt-authoring      # 只跑一个 skill
+    python3 tools/trigger_run.py --skill ppt-authoring --ids 6,8 --reps 1   # 只验两条边界
     python3 tools/trigger_run.py --out /tmp/results.json     # 全量跑，结果交给 trigger_eval
 
 结果文件与 `trigger_eval.py --score` 兼容，两条命令串起来就是一次完整验证：
 
-    python3 tools/trigger_run.py --skill deck-authoring --out /tmp/r.json
+    python3 tools/trigger_run.py --skill ppt-authoring --out /tmp/r.json
     python3 tools/trigger_eval.py --score /tmp/r.json
 
 退出码：0 全部通过，1 有用例没过，2 参数或环境不可用。

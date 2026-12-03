@@ -1,0 +1,33 @@
+{
+  "skill_name": "pdf-authoring",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "帮我把这些材料做成一份严格一页 A4 的执行简报 PDF，不能有任何占位符，缺的数据要明确标出来。",
+      "expected_output": "先运行 deliver.py --doctor 确认 Track 1 环境，将材料结构化为 content.json IR（缺失数据显式标记 [DATA NEEDED] 不编造），调用 render_weasy.py / deliver.py 使用 one-pager 模板并加 --contract exact:1 与 --png-dir，执行可见性覆盖校验与六重质检，真实查看导出的 PNG 确认一页完整无溢出。",
+      "files": [
+        "SKILL.md",
+        "references/paged-media-rules.md",
+        "references/visual-review.md"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "把这个长网页转成无分页连续滚动 PDF，不能因为滚动动画导致下半部分一片空白。",
+      "expected_output": "选择 Track 3 Chrome CDP，运行 deliver.py --track cdp-onepage 或 render_cdp_pdf.py --mode onepage，自动启用 Print CSS 修复器冻结滚动动画并中和 100vh/backdrop-filter 陷阱，自动校验严格 1 页并导出 PNG 目检。",
+      "files": [
+        "SKILL.md",
+        "references/paged-media-rules.md"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "把这份静态扫描/非交互 PDF 申请表填上我的信息，不要压到原表文字。",
+      "expected_output": "先运行 pdf_forms.py inspect 确认 isFillable=false，转为 PNG 后编写 fields.json，必须先运行 check-bboxes 通过 AABB 碰撞与高度检查并生成红蓝叠加图 validate-image 目检无误，再调用 fill-annotations 落笔并复检。",
+      "files": [
+        "SKILL.md",
+        "references/pdf-forms-workflow.md"
+      ]
+    }
+  ]
+}

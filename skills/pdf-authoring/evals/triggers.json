@@ -1,0 +1,61 @@
+{
+  "skill_name": "pdf-authoring",
+  "note": "触发评测集：5 条正例覆盖文档排版、连续滚动 PDF、目录编印与现有 PDF 处理/填表；5 条反例覆盖演示文稿、单张图等明确边界。",
+  "triggers": [
+    {
+      "id": 1,
+      "query": "把这份 Q3 经营复盘整理成一份严格一页 A4 的 PDF 简报，带 KPI 和表格",
+      "should_trigger": true
+    },
+    {
+      "id": 2,
+      "query": "把这个文件夹里的 6 篇 Markdown 章节按顺序编印成带目录和页码的白皮书 PDF",
+      "should_trigger": true
+    },
+    {
+      "id": 3,
+      "query": "把这个网页长文导出成不要分页、手机上直接上下滑动阅读的连续滚动 PDF",
+      "should_trigger": true
+    },
+    {
+      "id": 4,
+      "query": "帮我合并这三个 PDF 文件并提取里面的财务表格数据",
+      "should_trigger": true
+    },
+    {
+      "id": 5,
+      "query": "帮我把这份报销申请表 PDF 填好，先把框的位置画出来确认不压字",
+      "should_trigger": true
+    },
+    {
+      "id": 6,
+      "query": "帮我做一份 15 页 16:9 的产品发布会 PPT，要带平滑切换动效和可编辑 pptx",
+      "should_trigger": false,
+      "note": "→ ppt-authoring：16:9 演示文稿与 PPTX"
+    },
+    {
+      "id": 7,
+      "query": "把这段微服务调用链路画成一张清晰的系统架构图",
+      "should_trigger": false,
+      "note": "→ diagram-authoring：单张架构图"
+    },
+    {
+      "id": 8,
+      "query": "帮我把本周 PingCode 迭代任务整理成团队周报",
+      "should_trigger": false,
+      "note": "→ pingcode-weekly：周报整理"
+    },
+    {
+      "id": 9,
+      "query": "帮我写一封给客户的正式延期沟通邮件",
+      "should_trigger": false,
+      "note": "→ email-composer：商务邮件撰写"
+    },
+    {
+      "id": 10,
+      "query": "给这个 React 页面改一下深色模式和卡片排版视觉细节",
+      "should_trigger": false,
+      "note": "→ ui-design-craft：Web 界面视觉打磨"
+    }
+  ]
+}

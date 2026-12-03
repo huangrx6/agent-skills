@@ -15,6 +15,6 @@
     {"id": 9, "query": "帮我画一张系统架构图导出成 Excalidraw 和 PNG", "should_trigger": false,
      "note": "→ diagram-authoring：技术图绘制与导出"},
     {"id": 10, "query": "把这份产品介绍材料做成 12 页的 HTML 演示文稿", "should_trigger": false,
-     "note": "→ deck-authoring：演示文稿制作"}
+     "note": "→ ppt-authoring：演示文稿制作"}
   ]
 }

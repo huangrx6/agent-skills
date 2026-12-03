@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>{{TITLE}}</title>
+  <style>
+    {{BASE_CSS}}
+    .cl-head { border-bottom: 1.5pt solid var(--pdf-border); padding-bottom: 10pt; margin-bottom: 14pt; }
+    .cl-badge { display: inline-block; background: var(--pdf-accent-soft); color: var(--pdf-accent); font-family: var(--pdf-font-mono); font-size: 8.5pt; font-weight: 700; padding: 2pt 6pt; border-radius: 3pt; margin-bottom: 4pt; }
+    .tag { display: inline-block; font-family: var(--pdf-font-mono); font-size: 7.8pt; font-weight: 700; padding: 1pt 5pt; border-radius: 3pt; margin-right: 4pt; background: var(--pdf-surface); border: 1px solid var(--pdf-border); }
+    {{EXTRA_CSS}}
+  </style>
+</head>
+<body data-template="changelog">
+  <header class="cl-head">
+    <div class="cl-badge">{{KICKER}}</div>
+    <h1 class="doc-title-running">{{TITLE}}</h1>
+    <p style="margin:0;color:var(--pdf-text-muted);">{{SUBTITLE}} · <span class="doc-meta-running">{{META}}</span></p>
+  </header>
+  <main class="content">
+    {{BODY_HTML}}
+  </main>
+</body>
+</html>

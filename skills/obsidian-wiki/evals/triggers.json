@@ -43,7 +43,7 @@
       "id": 8,
       "query": "把这份材料做成 20 页的演示，下周要给客户讲",
       "should_trigger": false,
-      "note": "→ deck-authoring：演示文稿"
+      "note": "→ ppt-authoring：演示文稿"
     },
     {
       "id": 9,

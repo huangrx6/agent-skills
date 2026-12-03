@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>{{TITLE}}</title>
+  <style>
+    {{BASE_CSS}}
+    @page { margin: 13mm 15mm 14mm 15mm; @top-left { content: none; } }
+    body { font-size: 9.5pt; line-height: 1.5; }
+    .resume-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      border-bottom: 1.8pt solid var(--pdf-accent);
+      padding-bottom: 8pt;
+      margin-bottom: 10pt;
+    }
+    .resume-head h1 { font-size: 20pt; margin: 0; }
+    .resume-contact { font-size: 8.8pt; color: var(--pdf-text-muted); text-align: right; }
+    h2 { font-size: 11.5pt; color: var(--pdf-accent); margin-top: 10pt; margin-bottom: 5pt; }
+    .entry { break-inside: avoid; margin-bottom: 7pt; }
+    .entry-row { display: flex; justify-content: space-between; font-weight: 600; }
+    .entry-date { font-family: var(--pdf-font-mono); font-size: 8.5pt; color: var(--pdf-text-muted); }
+    {{EXTRA_CSS}}
+  </style>
+</head>
+<body data-template="resume">
+  <header class="resume-head">
+    <div>
+      <h1 class="doc-title-running">{{TITLE}}</h1>
+      <div style="color:var(--pdf-text-muted);font-size:9.8pt;">{{SUBTITLE}}</div>
+    </div>
+    <div class="resume-contact doc-meta-running">{{META}}</div>
+  </header>
+  <main class="content">
+    {{BODY_HTML}}
+  </main>
+</body>
+</html>

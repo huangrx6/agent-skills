@@ -1,0 +1,204 @@
+/* Publication-grade Editorial Paged Media CSS (Economist / FT / McKinsey / Stripe Press aesthetic).
+ * Zero generic rounded-card clutter; relies on hairline rules, booktabs tables, warm paper tones,
+ * and strong typographic contrast. Theme variables remain fully open for --brand overrides.
+ */
+:root {
+  --pdf-bg: #FCFBF8;
+  --pdf-ink: #141619;
+  --pdf-text: #1E2228;
+  --pdf-text-muted: #5A606A;
+  --pdf-surface: #F3EFE6;
+  --pdf-rule: #D6D0C4;
+  --pdf-rule-strong: #141619;
+  --pdf-accent: #9E2A2B;
+  --pdf-accent-soft: #F7ECEA;
+  --pdf-font-display: "Songti SC", "Noto Serif SC", "Didot", Georgia, serif;
+  --pdf-font-body: "Hiragino Sans GB", "Noto Sans SC", "PingFang SC", -apple-system, sans-serif;
+  --pdf-font-num: "DIN Condensed", "Avenir Next Condensed", "Avenir Next", sans-serif;
+  --pdf-font-mono: "JetBrains Mono", "SF Mono", Menlo, monospace;
+  --pdf-page-margin: 16mm 16mm 18mm 16mm;
+}
+
+@page {
+  size: A4 portrait;
+  margin: var(--pdf-page-margin);
+  background: var(--pdf-bg);
+  @top-left {
+    content: string(doc-title);
+    font-family: var(--pdf-font-body);
+    font-size: 7.8pt;
+    letter-spacing: 0.04em;
+    color: var(--pdf-text-muted);
+    border-bottom: 0.5pt solid var(--pdf-rule);
+    padding-bottom: 3pt;
+  }
+  @top-right {
+    content: string(doc-meta);
+    font-family: var(--pdf-font-body);
+    font-size: 7.8pt;
+    color: var(--pdf-text-muted);
+    border-bottom: 0.5pt solid var(--pdf-rule);
+    padding-bottom: 3pt;
+  }
+  @bottom-left {
+    content: string(doc-meta);
+    font-family: var(--pdf-font-body);
+    font-size: 7.8pt;
+    color: var(--pdf-text-muted);
+  }
+  @bottom-right {
+    content: counter(page) " / " counter(pages);
+    font-family: var(--pdf-font-mono);
+    font-size: 8pt;
+    color: var(--pdf-text-muted);
+  }
+}
+
+@page :first {
+  @top-left { content: none; border: none; }
+  @top-right { content: none; border: none; }
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--pdf-bg);
+  color: var(--pdf-text);
+  font-family: var(--pdf-font-body);
+  font-size: 9.4pt;
+  line-height: 1.62;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.doc-title-running { string-set: doc-title content(); }
+.doc-meta-running { string-set: doc-meta content(); }
+
+h1, h2, h3, h4 {
+  font-family: var(--pdf-font-display);
+  color: var(--pdf-ink);
+  break-after: avoid;
+  page-break-after: avoid;
+  line-height: 1.24;
+  margin: 0;
+}
+h1 { font-size: 22pt; font-weight: 700; letter-spacing: -0.01em; }
+h2 {
+  font-size: 12.2pt;
+  font-weight: 700;
+  margin: 14pt 0 6pt;
+  padding-bottom: 4pt;
+  border-bottom: 0.75pt solid var(--pdf-rule-strong);
+  display: flex;
+  align-items: baseline;
+  gap: 6pt;
+}
+h3 { font-size: 10.2pt; font-weight: 700; margin: 10pt 0 4pt; color: var(--pdf-accent); }
+
+p { margin: 0 0 6.5pt; orphans: 3; widows: 3; text-align: justify; }
+ul, ol { margin: 0 0 8pt; padding-left: 1.25em; }
+li { margin-bottom: 3.5pt; }
+li::marker { color: var(--pdf-accent); font-weight: 700; }
+
+code, pre { font-family: var(--pdf-font-mono); font-size: 8.4pt; }
+code { background: var(--pdf-surface); padding: 0.8pt 3.5pt; border-radius: 2pt; color: var(--pdf-ink); }
+pre {
+  background: #171A1F;
+  color: #EAECEF;
+  padding: 9pt 11pt;
+  border-radius: 2pt;
+  white-space: pre-wrap;
+  word-break: break-word;
+  break-inside: avoid;
+  margin: 8pt 0;
+}
+
+/* Booktabs / Economist Publication Table — zero heavy box borders */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8pt 0 11pt;
+  font-size: 8.8pt;
+  font-variant-numeric: tabular-nums;
+  border-top: 1.4pt solid var(--pdf-rule-strong);
+  border-bottom: 1.4pt solid var(--pdf-rule-strong);
+}
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
+th {
+  padding: 5.5pt 6pt;
+  text-align: left;
+  font-weight: 700;
+  color: var(--pdf-ink);
+  border-bottom: 0.85pt solid var(--pdf-rule-strong);
+  background: transparent;
+  white-space: nowrap;
+}
+td {
+  padding: 5.5pt 6pt;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 0.45pt solid var(--pdf-rule);
+}
+tbody tr:last-child td { border-bottom: none; }
+td:first-child { font-weight: 600; color: var(--pdf-ink); white-space: nowrap; }
+td:last-child, th:last-child { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* Hairline Editorial KPI Strip — Financial Times / McKinsey style, zero rounded boxes */
+.kpi-grid {
+  display: flex;
+  align-items: stretch;
+  border-top: 2pt solid var(--pdf-rule-strong);
+  border-bottom: 0.75pt solid var(--pdf-rule-strong);
+  margin: 10pt 0 13pt;
+  padding: 8pt 0;
+  break-inside: avoid;
+}
+.kpi-card {
+  flex: 1;
+  padding: 0 12pt;
+  border-right: 0.6pt solid var(--pdf-rule);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.kpi-card:first-child { padding-left: 0; }
+.kpi-card:last-child { border-right: none; padding-right: 0; }
+.kpi-val {
+  font-family: var(--pdf-font-num);
+  font-size: 26pt;
+  font-weight: 700;
+  color: var(--pdf-accent);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.0;
+  letter-spacing: -0.01em;
+}
+.kpi-label {
+  font-size: 8.2pt;
+  color: var(--pdf-text-muted);
+  margin-top: 3pt;
+  line-height: 1.35;
+}
+
+/* Editorial Executive Thesis Band — warm paper tint + crisp vertical spine */
+.callout {
+  background: var(--pdf-surface);
+  border-left: 3pt solid var(--pdf-accent);
+  padding: 8.5pt 11pt;
+  margin: 6pt 0 9pt;
+  font-size: 9.2pt;
+  color: var(--pdf-ink);
+  break-inside: avoid;
+}
+
+a { color: var(--pdf-accent); text-decoration: none; }
+blockquote {
+  margin: 8pt 0;
+  padding: 4pt 10pt;
+  border-left: 2pt solid var(--pdf-accent);
+  color: var(--pdf-text-muted);
+  font-family: var(--pdf-font-display);
+  font-size: 10pt;
+}
+img, svg { max-width: 100%; height: auto; }

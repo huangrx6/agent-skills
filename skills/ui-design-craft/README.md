@@ -34,7 +34,7 @@ Agent 的核心路由、工艺底线与参考索引见 [SKILL.md](SKILL.md)。
 ## 职责边界
 
 - **负责**：界面视觉与交互设计、反模板审视、排版布局色彩、文案与空态引导、动效编排、既有页面精修、前端界面加固、技术审计与 UX Critique。
-- **不负责**：React 状态/Hook 架构重构与渲染性能调优（归 `frontend-engineering`）、产品范围与编号 AC 收敛（归 `product-spec`）、黑盒点击验收报告（归 `ui-qa-acceptance`）、幻灯片与技术图制作（归 `deck-authoring` / `diagram-authoring`）。
+- **不负责**：React 状态/Hook 架构重构与渲染性能调优（归 `frontend-engineering`）、产品范围与编号 AC 收敛（归 `product-spec`）、黑盒点击验收报告（归 `ui-qa-acceptance`）、幻灯片与技术图制作（归 `ppt-authoring` / `diagram-authoring`）。
 
 ## 来源与整合说明
 

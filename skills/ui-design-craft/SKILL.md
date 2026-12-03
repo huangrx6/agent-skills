@@ -10,7 +10,7 @@ description: >-
   高数量窄窗加固、文案空态引导、UI 技术审计与深度设计批评。
   Do NOT use for: React state/hook refactoring or render perf debugging (→ frontend-engineering),
   product scope/AC specs (→ product-spec), black-box QA execution (→ ui-qa-acceptance),
-  or slide decks/diagrams (→ deck-authoring / diagram-authoring).
+  or slide decks/diagrams (→ ppt-authoring / diagram-authoring).
   不适用于 React 状态重构调试、产品范围与 AC 编写、黑盒验收执行、演示文稿或技术图制作。
 compatibility: No external runtime dependencies; pairs with browser visual inspection when available.
 ---

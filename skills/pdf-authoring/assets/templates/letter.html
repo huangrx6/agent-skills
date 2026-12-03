@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>{{TITLE}}</title>
+  <style>
+    {{BASE_CSS}}
+    @page { margin: 22mm 22mm 22mm 22mm; @top-left { content: none; } }
+    .letter-head {
+      display: flex;
+      justify-content: space-between;
+      border-bottom: 1.5pt solid var(--pdf-accent);
+      padding-bottom: 10pt;
+      margin-bottom: 18pt;
+    }
+    .letter-sender { font-size: 13pt; font-weight: 700; font-family: var(--pdf-font-display); }
+    .letter-meta { font-size: 8.8pt; color: var(--pdf-text-muted); text-align: right; }
+    .letter-subject { font-size: 12pt; font-weight: 700; margin: 12pt 0; }
+    .signature { margin-top: 24pt; break-inside: avoid; }
+    {{EXTRA_CSS}}
+  </style>
+</head>
+<body data-template="letter">
+  <header class="letter-head">
+    <div class="letter-sender doc-title-running">{{TITLE}}</div>
+    <div class="letter-meta doc-meta-running">{{META}}</div>
+  </header>
+  <div class="letter-subject">{{SUBTITLE}}</div>
+  <main class="content">
+    {{BODY_HTML}}
+  </main>
+</body>
+</html>

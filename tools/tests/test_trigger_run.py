@@ -38,17 +38,17 @@ class ParseSessionTests(unittest.TestCase):
             session = Path(tmp) / "r1"
             session.mkdir()
             records = [
-                {"customType": "loaded-skill", "data": {"name": "deck-authoring"}},
+                {"customType": "loaded-skill", "data": {"name": "ppt-authoring"}},
                 {"customType": "inline-skill", "data": {"name": "diagram-authoring"}},
                 # 工具调用也带 name，混进来会把「读了文件」当成「加载了 skill」
                 {"customType": "tool-call", "data": {"name": "read"}},
-                {"customType": "loaded-skill", "data": {"name": "deck-authoring"}},
+                {"customType": "loaded-skill", "data": {"name": "ppt-authoring"}},
             ]
             (session / "a.jsonl").write_text(
                 "\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n",
                 encoding="utf-8")
             self.assertEqual(self.tool.parse_session(str(session)),
-                             ["deck-authoring", "diagram-authoring"])
+                             ["diagram-authoring", "ppt-authoring"])
 
     def test_bad_lines_are_skipped(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -73,12 +73,12 @@ class SelectCasesTests(unittest.TestCase):
         self.assertTrue(all({"skill", "id", "query", "expect"} <= set(c) for c in cases))
 
     def test_filter_by_skill(self):
-        cases = self.tool.select_cases(str(ROOT), ["deck-authoring"], None)
+        cases = self.tool.select_cases(str(ROOT), ["ppt-authoring"], None)
         self.assertTrue(cases)
-        self.assertEqual({c["skill"] for c in cases}, {"deck-authoring"})
+        self.assertEqual({c["skill"] for c in cases}, {"ppt-authoring"})
 
     def test_filter_by_ids(self):
-        cases = self.tool.select_cases(str(ROOT), ["deck-authoring"], {6, 8})
+        cases = self.tool.select_cases(str(ROOT), ["ppt-authoring"], {6, 8})
         self.assertEqual(sorted(c["id"] for c in cases), [6, 8])
 
     def test_unknown_skill_is_rejected(self):
@@ -91,13 +91,13 @@ class SummarizeTests(unittest.TestCase):
         self.tool = _load_tool()
 
     def case(self, expect: bool) -> dict:
-        return {"skill": "deck-authoring", "id": 1, "query": "q", "expect": expect}
+        return {"skill": "ppt-authoring", "id": 1, "query": "q", "expect": expect}
 
     def rows(self, hits: int, runs: int = 3) -> list[dict]:
         out = []
         for index in range(runs):
-            loaded = ["deck-authoring"] if index < hits else []
-            out.append({"skill": "deck-authoring", "id": 1, "loaded": loaded})
+            loaded = ["ppt-authoring"] if index < hits else []
+            out.append({"skill": "ppt-authoring", "id": 1, "loaded": loaded})
         return out
 
     def test_positive_passes_above_half(self):
@@ -124,7 +124,7 @@ class ListModeTests(unittest.TestCase):
     def test_list_reports_planned_sessions(self):
         buffer = io.StringIO()
         with redirect_stdout(buffer):
-            code = self.tool.main(["--list", "--skill", "deck-authoring", "--reps", "2"])
+            code = self.tool.main(["--list", "--skill", "ppt-authoring", "--reps", "2"])
         self.assertEqual(code, 0)
         self.assertIn("× 2 次", buffer.getvalue())
 

@@ -33,7 +33,7 @@ class TestContentParsing(unittest.TestCase):
             [category["name"] for category in categories],
         )
         names = [item["name"] for category in categories for item in category["skills"]]
-        self.assertEqual(17, len(names))
+        self.assertEqual(18, len(names))
         self.assertEqual(len(names), len(set(names)))
         self.assertIn("git-workflow", names)
         self.assertIn("email-composer", names)
@@ -43,12 +43,12 @@ class TestContentParsing(unittest.TestCase):
             item
             for category in categories
             for item in category["skills"]
-            if item["name"] == "deck-authoring"
+            if item["name"] == "ppt-authoring"
         )
         self.assertEqual("演示文稿制作", deck["subtitle"])
         self.assertTrue(deck["lead"])
         self.assertTrue(deck["body"])
-        self.assertTrue(deck["installCli"].endswith("--skill deck-authoring"))
+        self.assertTrue(deck["installCli"].endswith("--skill ppt-authoring"))
 
     def test_markdown_alerts_are_localized(self):
         text = "> [!NOTE]\n> 安装不等于依赖。\n"
@@ -72,15 +72,15 @@ class TestMarkdownRendering(unittest.TestCase):
     def test_skill_links_point_to_github(self):
         html, _ = site.render_markdown(
             "[SKILL.md](SKILL.md) ![图](assets/a.png) [锚点](#x) [网页](https://example.com)\n",
-            "skills/deck-authoring",
+            "skills/ppt-authoring",
             "skill",
         )
         self.assertIn(
-            'href="https://github.com/huangrx6/agent-skills/blob/main/skills/deck-authoring/SKILL.md"',
+            'href="https://github.com/huangrx6/agent-skills/blob/main/skills/ppt-authoring/SKILL.md"',
             html,
         )
         self.assertIn(
-            'src="https://raw.githubusercontent.com/huangrx6/agent-skills/main/skills/deck-authoring/assets/a.png"',
+            'src="https://raw.githubusercontent.com/huangrx6/agent-skills/main/skills/ppt-authoring/assets/a.png"',
             html,
         )
         self.assertIn('href="#x"', html)
@@ -88,12 +88,12 @@ class TestMarkdownRendering(unittest.TestCase):
 
     def test_root_links_map_to_spa_hash_routes(self):
         html, _ = site.render_markdown(
-            "[deck](skills/deck-authoring/README.md) [roadmap](ROADMAP.md) "
+            "[deck](skills/ppt-authoring/README.md) [roadmap](ROADMAP.md) "
             "[readme](README.md) [tool](tools/install_skills.py)\n",
             "",
             "root",
         )
-        self.assertIn('href="#/skill/deck-authoring"', html)
+        self.assertIn('href="#/skill/ppt-authoring"', html)
         self.assertIn('href="#/docs/roadmap"', html)
         self.assertIn('href="#/"', html)
         self.assertIn(
@@ -133,14 +133,14 @@ class TestBuild(unittest.TestCase):
 
     def test_site_data_contains_all_skills_and_docs(self):
         payload = json.loads((self.out / "data/site-data.json").read_text(encoding="utf-8"))
-        self.assertEqual(17, payload["meta"]["skillCount"])
+        self.assertEqual(18, payload["meta"]["skillCount"])
         self.assertEqual(4, payload["meta"]["categoryCount"])
-        self.assertEqual(17, len(payload["skills"]))
+        self.assertEqual(18, len(payload["skills"]))
         self.assertEqual(
             ["getting-started", "guide", "maintenance", "roadmap"],
             [d["slug"] for d in payload["docs"]],
         )
-        deck = next(s for s in payload["skills"] if s["name"] == "deck-authoring")
+        deck = next(s for s in payload["skills"] if s["name"] == "ppt-authoring")
         self.assertNotIn("<summary><strong>目录</strong></summary>", deck["html"])
         git_wf = next(s for s in payload["skills"] if s["name"] == "git-workflow")
         self.assertGreaterEqual(git_wf["scriptCount"], 7)
