@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <code>17 skills</code> &nbsp;·&nbsp; <code>Python 3.10+（learning-scout、pingcode-weekly 需 3.11+）</code> &nbsp;·&nbsp; <code>MIT</code>
+  <code>18 skills</code> &nbsp;·&nbsp; <code>Python 3.10+（learning-scout、pingcode-weekly 需 3.11+）</code> &nbsp;·&nbsp; <code>MIT</code>
 </p>
 
 <p align="center">
@@ -36,7 +36,7 @@ Settings → Pages 把 Source 设为 GitHub Actions；不要手改 `docs/` 下�
 
 | Skill | 做什么 | 产出 |
 | --- | --- | --- |
-| [**ppt-authoring**](skills/ppt-authoring/README.md) | 16:9 演示文稿全链路制作：五维视觉选样板、防返工槽位预算、四层连贯动效与混合高保真可编辑 PPTX | HTML 演示 · 可编辑 PPTX · 演示 PDF · PNG · 视频 |
+| [**ppt-authoring**](skills/ppt-authoring/README.md) | PowerPoint（`.pptx`）规范化制作全流程（pptx-studio）：前置多模态核验、HTML 风格样例、style.json 规格锁定、12 列网格与 12 原型 `pptxgenjs` 构建及测量/视觉/结构三层质检 | 可编辑 PPTX · 演示 PDF · style.json · content.json |
 | [**pdf-authoring**](skills/pdf-authoring/README.md) | 专业文档排版与 PDF 工程四轨方案：WeasyPrint/Typst/Chrome CDP 连续滚动 PDF + 现有 PDF 提取合并与双路径填表 | 出版级 PDF · 长滚动 PDF · 表单/表格提取 |
 | [**diagram-authoring**](skills/diagram-authoring/README.md) | 把结构描述变成可编辑的技术图（7 类图型含原生时序），支持紧凑零交叉多阶段折栏、双端防拖动正交路由、三档线宽与共享 .excalidrawlib 图标 | Excalidraw · draw.io · Mermaid · PNG |
 | [**cosmic-split**](skills/cosmic-split/README.md) | 按需求、接口、页面或代码识别 COSMIC 数据移动 | 拆分表 · 自检报告 · 覆盖清单 |
@@ -128,7 +128,7 @@ npx skills add https://github.com/huangrx6/agent-skills -a claude-code -g \
   --skill learning-scout --skill pingcode --skill pingcode-weekly
 ```
 
-官方安装器维护各 Agent 的路径与更新；本仓库的 `tools/install_skills.py` 仍然一次安装全部 17 个。
+官方安装器维护各 Agent 的路径与更新；本仓库的 `tools/install_skills.py` 仍然一次安装全部 18 个。
 本地 `--copy` 只复制 Git 跟踪的内容，不会带上 `.venv` 或 IDE 配置。仓库可能移动、需要固定副本时：
 
 ```sh
@@ -136,7 +136,7 @@ python3 tools/install_skills.py --copy
 ```
 
 > [!NOTE]
-> 安装 skill 不等于安装运行依赖。浏览器、LibreOffice、字体、Python 包和 PingCode 令牌
+> 安装 skill 不等于安装运行依赖。Node.js、浏览器、LibreOffice、字体、Python 包和 PingCode 令牌
 > 见各 skill 的 README。
 
 ## 配置
@@ -175,7 +175,7 @@ python3 tools/migrate_skill_home.py --apply
 
 ```text
 agent-skills/
-├── skills/        # 17 个可独立安装的 skill
+├── skills/        # 18 个可独立安装的 skill
 ├── tools/         # 安装、锁文件、迁移、体检、skill 编写
 ├── tests/         # 回归测试，按 skill 分目录
 ├── docs/          # 生成的项目站点（GitHub Pages 发布）
@@ -188,7 +188,7 @@ agent-skills/
 
 本仓库的原创文档、工作流编排与自研脚本采用 [MIT License](LICENSE)。其中 `产品、设计与研发` 分组的 6 个工程流 skill 并非凭空撰写，而是在参考多个优秀开源 Agent Skill 项目的核心方法论后，进行了**交叉整合、去冗余合并、跨技术栈泛化与工具脚本重写**。各上游项目均按其原始开源许可在此及对应 skill 文档中公开致谢，且不将上游规则条目、内部指标或原始文件直接等同于本仓库状态。
 
-> 注：[`ppt-authoring`](skills/ppt-authoring/README.md#维护与借鉴) 的自由排版路线与开源生态取舍已在 [`skills/ppt-authoring/references/layout-technology.md`](skills/ppt-authoring/references/layout-technology.md) 单独记录；[`diagram-authoring`](skills/diagram-authoring/README.md#开源借鉴与致谢) 的纯 Python 3.10+ 标准库布局与三后端渲染引擎为原创实现，并借鉴融合了 [`excalidraw/mermaid-to-excalidraw`](https://github.com/excalidraw/mermaid-to-excalidraw)（MIT）、[`dagrejs/dagre`](https://github.com/dagrejs/dagre)（MIT）、[`lukilabs/beautiful-mermaid`](https://github.com/lukilabs/beautiful-mermaid)（MIT）、[`Agents365-ai/drawio-skill`](https://github.com/Agents365-ai/drawio-skill) 与 [`coleam00/excalidraw-diagram-skill`](https://github.com/coleam00/excalidraw-diagram-skill) 的关键算法与工程实践，同时支持标准 `.excalidrawlib` 素材格式；[`git-workflow`](skills/git-workflow/README.md#开源借鉴与致谢) 的 Python 预检引擎与发版红线为原创实现，并融合了 `obra/superpowers`、`affaan-m/everything-claude-code`、`mui/mui-public` 等仓库的工作流与防线实践，详见其 README。
+> 注：[`ppt-authoring`](skills/ppt-authoring/README.md) 的 12 原型网格构建与三层质检规范详见 [`skills/ppt-authoring/references/layout-and-build.md`](skills/ppt-authoring/references/layout-and-build.md) 与 [`skills/ppt-authoring/references/qa-protocol.md`](skills/ppt-authoring/references/qa-protocol.md)；[`diagram-authoring`](skills/diagram-authoring/README.md#开源借鉴与致谢) 的纯 Python 3.10+ 标准库布局与三后端渲染引擎为原创实现，并借鉴融合了 [`excalidraw/mermaid-to-excalidraw`](https://github.com/excalidraw/mermaid-to-excalidraw)（MIT）、[`dagrejs/dagre`](https://github.com/dagrejs/dagre)（MIT）、[`lukilabs/beautiful-mermaid`](https://github.com/lukilabs/beautiful-mermaid)（MIT）、[`Agents365-ai/drawio-skill`](https://github.com/Agents365-ai/drawio-skill) 与 [`coleam00/excalidraw-diagram-skill`](https://github.com/coleam00/excalidraw-diagram-skill) 的关键算法与工程实践，同时支持标准 `.excalidrawlib` 素材格式；[`git-workflow`](skills/git-workflow/README.md#开源借鉴与致谢) 的 Python 预检引擎与发版红线为原创实现，并融合了 `obra/superpowers`、`affaan-m/everything-claude-code`、`mui/mui-public` 等仓库的工作流与防线实践，详见其 README。
 
 ### 上游参考项目与许可
 
@@ -219,12 +219,12 @@ python3 tools/skills_lock.py --check
 ```
 
 修改其他 skill 时，把测试目录换成对应名称。`preflight.py` 只做结构、泄露、指针与文件快照，
-不执行回归，也不证明产物质量；Deck 的浏览器与 PDF 测试需要其运行依赖。
+不执行回归，也不证明产物质量；`ppt-authoring` 的构建与视觉质检需要 Node.js / LibreOffice。
 `tools/skill_health.py` 提供维护建议，`tools/skill_trigger_log.py` 分析本机会话日志。
 `skill-builder` 的写作方法在 [GUIDE.md](tools/skill-builder/GUIDE.md)，检查器命令见其 README。
 
 CI 在 [`.github/workflows/gate.yml`](.github/workflows/gate.yml)：推送与 PR 时跑结构、泄露、
-指针、锁文件校验，并按 `Python 3.10 / 3.11` 跑各 skill 与 `tools/` 的回归——版本声明要能被验证。Deck 与 diagram 的重型套件需要 Chrome / LibreOffice，不在 CI 里跑，仍由发布前的人工闸门覆盖：
+指针、锁文件校验，并按 `Python 3.10 / 3.11` 跑各 skill 与 `tools/` 的回归——版本声明要能被验证。`ppt-authoring` 与 `diagram-authoring` 的重型套件需要 Node.js / Chrome / LibreOffice，不在 CI 里跑，仍由发布前的人工闸门覆盖：
 
 改动 description 或触发边界后，用 `tools/trigger_eval.py` 算触发率：数据在
 `skills/<name>/evals/triggers.json`（正例 + 近邻反例），`--template` 生成待记录结果，

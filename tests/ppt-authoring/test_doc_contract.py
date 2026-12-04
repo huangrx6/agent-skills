@@ -1,98 +1,73 @@
-#!/usr/bin/env python3
-"""文档契约测试 —— 文档里那些**由代码生成**的段落，改代码就必须跟着动。
+"""Documentation & skill contract tests for refactored ppt-authoring (pptx-studio).
 
-## 为什么
-
-一份规范最危险的漂移不是"写错了"，是"两边都对，但不一样"：代码里 22 个角色、
-文档表里 21 个（有人加角色时漏了表），然后读者按文档选角色，脚本按代码判合规 ——
-两边都振振有词。人盯不住这种东西，逐字比对能。
-
-做法（跟"文档由注册表生成"是同一条路）：正文里用 `<!-- xxx:start -->/<!-- xxx:end -->`
-圈出生成段，测试**从代码重新生成一遍**再比对。漂移当场红，而不是等读者踩。
-
-跑法：
-    python3 -m unittest discover -s tests/ppt-authoring -p "test_doc_contract.py"
+Runs in CI (`gate.yml` doc-tests job) without requiring Chrome or LibreOffice.
 """
-
 from __future__ import annotations
 
-import importlib.util
-import os
 import re
-import sys
 import unittest
+from pathlib import Path
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SKILL = os.path.join(os.path.dirname(os.path.dirname(HERE)), "skills",
-                     os.path.basename(HERE))
-REFS = os.path.join(SKILL, "references")
-SCRIPTS = os.path.join(SKILL, "scripts")
-
-
-def _load(name: str):
-    path = os.path.join(SCRIPTS, "layout", f"{name}.py")
-    spec = importlib.util.spec_from_file_location(f"_doc_{name}", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"加载不了 {path}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SKILL_DIR = REPO_ROOT / "skills" / "ppt-authoring"
+SKILL_MD = SKILL_DIR / "SKILL.md"
 
 
-def block(path: str, tag: str) -> str:
-    """取 `<!-- <tag>:start … -->` 与 `<!-- <tag>:end -->` 之间的正文。"""
-    with open(path, encoding="utf-8") as fh:
-        text = fh.read()
-    hit = re.search(rf"<!-- {tag}:start[^>]*-->\n(.*?)\n<!-- {tag}:end -->",
-                    text, re.S)
-    if hit is None:
-        raise AssertionError(f"{os.path.basename(path)} 里没有 {tag} 生成段标记")
-    return hit.group(1)
+class TestPptAuthoringDocContract(unittest.TestCase):
+    def test_skill_md_exists_and_within_budget(self) -> None:
+        self.assertTrue(SKILL_MD.is_file(), "SKILL.md must exist")
+        text = SKILL_MD.read_text(encoding="utf-8")
+        m = re.match(r"^---\n(.*?)\n---\n(.*)$", text, re.DOTALL)
+        self.assertIsNotNone(m, "SKILL.md must have valid YAML frontmatter")
+        fm, body = m.group(1), m.group(2)
+        self.assertIn("name: ppt-authoring", fm)
+        self.assertIn("触发", fm)
+        self.assertIn("不适用于", fm)
+        body_lines = body.strip().splitlines()
+        self.assertLessEqual(len(body_lines), 230, f"SKILL.md body too long: {len(body_lines)} lines")
 
+    def test_all_referenced_docs_and_scripts_exist(self) -> None:
+        expected_files = [
+            "README.md",
+            "package.json",
+            "requirements.txt",
+            "references/styles-and-fonts.md",
+            "references/layout-and-build.md",
+            "references/qa-protocol.md",
+            "scripts/check_env.py",
+            "scripts/build.js",
+            "scripts/render_icon.mjs",
+            "scripts/measure_pptx.py",
+            "scripts/slide_text.py",
+            "scripts/pptx_patch.py",
+            "scripts/office/soffice.py",
+            "scripts/office/validate.py",
+        ]
+        for rel in expected_files:
+            self.assertTrue((SKILL_DIR / rel).is_file(), f"Missing expected file: {rel}")
 
-class TestRolesDoc(unittest.TestCase):
-    """角色表：planning.md 里那张表必须是 layout/roles.py 的产物。"""
+    def test_markdown_links_resolve(self) -> None:
+        link_re = re.compile(r"\[[^\]]+\]\(([^)#]+)(?:#[^)]*)?\)")
+        for md_file in [SKILL_MD, SKILL_DIR / "README.md", *(SKILL_DIR / "references").glob("*.md")]:
+            text = md_file.read_text(encoding="utf-8")
+            for target in link_re.findall(text):
+                if target.startswith(("http://", "https://", "mailto:")):
+                    continue
+                resolved = (md_file.parent / target).resolve()
+                self.assertTrue(resolved.exists(), f"Broken link in {md_file.name}: {target}")
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.roles = _load("roles")
-        cls.doc = os.path.join(REFS, "planning.md")
-
-    def test_table_matches_the_registry_verbatim(self) -> None:
-        self.assertEqual(block(self.doc, "roles"), self.roles.markdown_table(),
-                         "planning.md 的角色表与 layout/roles.py 不一致 —— "
-                         "改角色请改 roles.py，然后重新生成这一段")
-
-    def test_markers_appear_exactly_once(self) -> None:
-        with open(self.doc, encoding="utf-8") as fh:
-            text = fh.read()
-        for tag in ("roles:start", "roles:end"):
-            self.assertEqual(text.count(f"<!-- {tag}"), 1,
-                             f"{tag} 标记该有且只有一个")
-
-    def _row_role(self, row: str) -> str:
-        """取一行的角色名；不是角色行就当场失败（不是静默跳过）。"""
-        hit = re.match(r"\| `([a-z_]+)` \|", row)
-        if hit is None:
-            self.fail(f"这一行不是角色行：{row!r}")
-            return ""                      # fail 会抛异常，这行到不了
-        return hit.group(1)
-
-    def test_every_role_has_a_row(self) -> None:
-        rows = [line for line in block(self.doc, "roles").split("\n")[2:] if line.strip()]
-        named = [self._row_role(row) for row in rows]
-        self.assertEqual(named, list(self.roles.ROLES),
-                         "表里的角色名与顺序都要跟注册表一致（顺序也是信息）")
-
-    def test_visual_column_comes_from_the_registry(self) -> None:
-        """主视觉档在注册表里（`roles.py`），文档那一列必须与它同源。"""
-        for role, spec in self.roles.ROLES.items():
-            self.assertIn("visual", spec, f"{role} 缺 visual（推荐主视觉档）")
-            self.assertTrue(spec["visual"], f"{role} 的 visual 不能为空")
-            for tier in spec["visual"]:
-                self.assertIn(tier, ("none", "data", "evidence_image"),
-                              f"{role} 的 visual 档 {tier!r} 不是三档之一")
+    def test_all_twelve_prototypes_documented_and_implemented(self) -> None:
+        prototypes = [
+            "cover", "section", "statement", "points", "split", "stats",
+            "chart", "compare", "process", "table", "quote", "closing",
+        ]
+        skill_text = SKILL_MD.read_text(encoding="utf-8")
+        layout_doc = (SKILL_DIR / "references" / "layout-and-build.md").read_text(encoding="utf-8")
+        build_js = (SKILL_DIR / "scripts" / "build.js").read_text(encoding="utf-8")
+        for proto in prototypes:
+            self.assertIn(proto, skill_text, f"Prototype {proto} missing from SKILL.md")
+            self.assertIn(f"`{proto}`", layout_doc, f"Prototype {proto} missing from layout-and-build.md")
+            self.assertRegex(build_js, rf"\b{proto}\s*\(", f"Prototype {proto} missing from build.js")
 
 
 if __name__ == "__main__":

@@ -26,9 +26,9 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 
 
-def _load(name: str):
-    path = HERE / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(f"_pp_{name}", path)
+def _load(rel_path: str):
+    path = HERE / rel_path
+    spec = importlib.util.spec_from_file_location("_pp_validate", path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Cannot load {path}")
     mod = importlib.util.module_from_spec(spec)
@@ -37,7 +37,7 @@ def _load(name: str):
     return mod
 
 
-pptx_validate = _load("pptx_validate")
+pptx_validate = _load("office/validate.py")
 
 
 def dump_deck(pptx_path: Path) -> dict[str, Any]:
@@ -309,10 +309,13 @@ def apply_patch(pptx_path: Path, patch_spec: dict[str, Any] | list[dict[str, Any
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     prs.save(str(out_path))
-    pptx_validate.clean_and_apply_theme(out_path, None)
+    baseline = pptx_validate.validate_pptx(pptx_path)
+    pptx_validate.clean_zip(out_path)
     val = pptx_validate.validate_pptx(out_path)
-    if val["status"] != "pass":
-        raise RuntimeError(f"OOXML validation failed after patch: {val['errors'][:3]}")
+    base_keys = {(e["code"], e.get("part"), e.get("message")) for e in baseline.get("errors", [])}
+    new_errors = [e for e in val["errors"] if (e["code"], e.get("part"), e.get("message")) not in base_keys]
+    if new_errors:
+        raise RuntimeError(f"OOXML validation introduced errors after patch: {new_errors[:3]}")
 
     return {
         "output": str(out_path),

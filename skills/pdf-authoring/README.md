@@ -2,7 +2,7 @@
 
 面向专业文档排版、出版级分页报告、连续滚动长图 PDF 以及现有 PDF 处理与填表的 Agent Skill（v2）。
 
-> 需要制作 16:9 演示文稿、动效幻灯片或可编辑 `.pptx`？请使用兄弟技能 [`ppt-authoring`](../ppt-authoring/README.md)。
+> 需要制作 16:9 演示文稿或可编辑 `.pptx`？请使用兄弟技能 [`ppt-authoring`](../ppt-authoring/README.md)。
 
 ## 四轨架构一览
 

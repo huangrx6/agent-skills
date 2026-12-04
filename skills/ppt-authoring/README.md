@@ -1,48 +1,80 @@
 # ppt-authoring · 演示文稿制作
 
-面向 16:9 演示文稿的 Agent Skill（v3）：将材料高效转化为设计感强、动效连贯的 HTML 演示文稿，并高保真导出原生可编辑 `.pptx`（含 PowerPoint Morph 映射与 OOXML 验真）、16:9 演示 `.pdf`、逐页 PNG 或录屏视频。
+面向 PowerPoint（`.pptx`）演示文稿的规范化 Agent Skill：通过 **前置多模态核验 → 需求澄清 → 素材与大纲 → 风格确定与 HTML 样例 → `style.json` 规格锁定 → 12 列网格与 12 套版式原型试做 → `pptxgenjs` 全量构建 → 测量/视觉/结构三层质检** 产出稳定、可控、零坐标硬编码的专业演示文稿。
 
-> 需要 A4/Letter 报告、白皮书、简历、连续滚动长图 PDF 或处理/填写现有 PDF？请使用兄弟技能 [`pdf-authoring`](../pdf-authoring/README.md)。
+> 需要 A4/Letter 文档报告、白皮书、简历或 PDF 表单？请使用 [`pdf-authoring`](../pdf-authoring/README.md)；需要单张架构图或流程图？请使用 [`diagram-authoring`](../diagram-authoring/README.md)。
 
-## 核心能力（v3 升级）
+## 目录结构
 
-1. **先确认主题与配色，再做样页对照**：用真实内容制作同一视觉方向下的多个 HTML 版本。以构图、图文关系、排印或动效的差异供用户选择，确认版本后制作整套。
-2. **排版与回读**：用 `slot_budget.py` 估算容量，在 HTML 实测轻度溢出。Auto-Fit 写回后用 `web_delivery.py review` 收集截图、布局检查和设计信号。正式交付前用 `release` 核对复核证据和本地资源是否仍对应当前稿件。
-3. **四层连贯动效引擎（`web-runtime.js`）**：跨页 FLIP Magic Move（`data-morph`）、页内渐进讲解/聚光灯/镜头推近（`data-step` / `data-focus-group` / `data-camera`）、语义数据动效（`data-draw` / `data-grow` / `data-count-to`）与统一 Keynote `expo-out` 曲线，全部由纯函数 `seek(t)` 驱动。
-4. **混合高保真可编辑 PPTX + OOXML 守卫**：`pptx_hybrid.py` 提取 DOM 精准文本框并抓取 2× 无字纯净底图，叠加原生可编辑文本框与 PowerPoint Morph（`!!actor-*` + `<p159:morph>`），再经 `pptx_validate.py`（ZIP 目录清理 + `theme1.xml` 回写 + OOXML 结构验真）与 `soffice_safe.py` 安全视觉验收。
-
-## 环境与依赖
-
-- Python 3.10+、本地 Chrome / Chromium（通过 CDP 驱动，无需 Playwright）
-- 可编辑 PPTX 与验真：`python-pptx`、`lxml`、`Pillow`、`websockets`（详见 `requirements.txt`）；PPTX 视觉转图需 LibreOffice (`soffice`) + Poppler (`pdftoppm`, `pdfinfo`, `pdffonts`)。
-
-```bash
-python3 skills/ppt-authoring/scripts/browser.py --doctor
+```text
+skills/ppt-authoring/
+├── LICENSE                       # MIT
+├── SKILL.md                      # 完整 8 阶段 + 快路径 + 三层质检执行入口
+├── package.json                  # Node 依赖：pptxgenjs、react-icons、sharp
+├── requirements.txt              # Python 依赖：python-pptx、Pillow、lxml
+├── evals/
+│   ├── triggers.json             # 触发评测正反例
+│   └── evals.json                # 行为评测场景
+├── references/
+│   ├── styles-and-fonts.md       # 附录 A 风格目录 / 附录 B 模板站 / 附录 C 安全字体
+│   ├── layout-and-build.md       # style.json、12 列网格、12 原型槽位与 pptxgenjs 避坑
+│   └── qa-protocol.md            # 测量层 / 视觉层（4 象限放大）/ 最终校验协议
+└── scripts/
+    ├── check_env.py              # 前置多模态检查图（VISION-OK-7319）+ 中文字体/环境诊断
+    ├── build.js                  # 读取 style.json + content.json 的 12 原型 pptxgenjs 引擎
+    ├── render_icon.mjs           # react-icons SVG → ≥256px PNG 转换器（sharp）
+    ├── measure_pptx.py           # 10.1 测量层（越界/重叠/间距/对齐/字号/PIL 溢出/图片变形）
+    ├── slide_text.py             # 10.5 全文抽取与占位词扫描
+    ├── pptx_patch.py             # 存量 .pptx 精准局部修改工具
+    └── office/
+        ├── soffice.py            # 安全无头 LibreOffice 转 PDF/200 DPI PNG + 4 象限切图
+        └── validate.py           # OOXML 结构、6 位色值与关系完整性校验
 ```
 
-## 快速上手
-
-新稿按 [确认与选样](references/style-evidence.md) 先确认视觉主题和配色，再做多个同风格的 [HTML 放映样页](SKILL.md#先做好-html-放映版)，选定后扩展并交付。已有 spec、存量 PPTX 和官方 PPTX 模板按 [制作入口](SKILL.md#按现有输入选路线) 处理。
+## 环境安装
 
 ```bash
-# 1. 用户确认主题和配色后，对每个同风格候选运行
-python3 skills/ppt-authoring/scripts/web_deck.py preview/A/source.html -o preview/A/deck.html
-python3 skills/ppt-authoring/scripts/web_delivery.py review preview/A/deck.html --pilot --out-dir preview/A/checks
+# Node.js 18+（构建引擎与图标渲染）
+cd skills/ppt-authoring && npm install
 
-# 2. 用户选定具体样页后扩到全稿
-python3 skills/ppt-authoring/scripts/web_deck.py source.html -o deck.html --theme-json direction.json
-python3 skills/ppt-authoring/scripts/autofit_check.py deck.html --autofit --write
-python3 skills/ppt-authoring/scripts/web_delivery.py review deck.html --out-dir checks --theme-json direction.json
+# Python 3.10+（测量层、结构校验、存量补丁与视觉转图）
+python3 -m pip install -r skills/ppt-authoring/requirements.txt
 
-# 3. 查看实际放映和复核截图，使用工具输出的报告路径和 ID
-python3 skills/ppt-authoring/scripts/web_delivery.py release deck.html \
-  --report checks/review-REVIEW_ID/review.json --reviewed REVIEW_ID \
-  --review-note "关键页在目标尺寸下已复看，表格和标签可读" --pptx deck.pptx
-python3 skills/ppt-authoring/scripts/soffice_safe.py deck.pptx --out-pdf qa.pdf --png-dir qa-pages
+# 前置自检（生成 VISION-OK-7319 图并检查 fc-list :lang=zh / soffice / pdftoppm）
+python3 skills/ppt-authoring/scripts/check_env.py --vision-out /tmp/vision-check.png
 ```
 
-样页、试导、素材回填和其他格式见 [交付格式与验收](references/delivery-formats.md)。
+用户一次给齐用途、受众、素材和风格时可走快路径：跳过追问与 HTML 样例，锁定 `style.json` 后直接试做。不支持网页幻灯片、录屏视频或 PPT 动画。
 
-## 维护与借鉴
+## 快速命令参考
 
-本技能的自由 HTML 路线、五维风格系统、混合保真 PPTX 与四层动效架构融合了开源社区多项优秀实践（包括 `anthropics/skills`、`iOfficeAI/OfficeCLI`、`chuspeeism/dashi-ppt-skill`、`zarazhangrui/frontend-slides`、`hugohe3/ppt-master`、`Leonxlnx/taste-skill` 等）；布局计算取舍另见 [references/layout-technology.md](references/layout-technology.md)。
+```bash
+# 1. 按锁定规格与大纲槽位生成 .pptx
+node skills/ppt-authoring/scripts/build.js \
+  --style style.json --content content.json --out deck.pptx
+
+# 2. 10.1 测量层检查（必须 0 错误才进入视觉层）
+python3 skills/ppt-authoring/scripts/measure_pptx.py deck.pptx --json qa/measure.json
+
+# 3. 10.2 视觉层渲染（200 DPI 整页 + 4 象限 2× 放大图）
+python3 skills/ppt-authoring/scripts/office/soffice.py deck.pptx \
+  --out-pdf qa/deck.pdf --png-dir qa/pages --dpi 200 --quadrants
+
+# 4. 10.5 最终校验
+python3 skills/ppt-authoring/scripts/slide_text.py deck.pptx
+python3 skills/ppt-authoring/scripts/office/validate.py deck.pptx
+```
+
+## 存量编辑
+
+```bash
+python3 skills/ppt-authoring/scripts/pptx_patch.py --dump existing.pptx --json
+python3 skills/ppt-authoring/scripts/pptx_patch.py --patch edits.json existing.pptx -o updated.pptx
+```
+
+## 验证
+
+```bash
+python3 -m unittest discover -s tests/ppt-authoring -v
+python3 tools/skill-builder/scripts/validate_skill.py skills/ppt-authoring
+```

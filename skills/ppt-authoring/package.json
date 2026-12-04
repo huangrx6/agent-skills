@@ -1,0 +1,16 @@
+{
+  "name": "ppt-authoring-studio",
+  "version": "4.0.0",
+  "private": true,
+  "description": "pptx-studio: prototype-and-grid pptxgenjs builder with react-icons + sharp rendering",
+  "scripts": {
+    "build": "node scripts/build.js"
+  },
+  "dependencies": {
+    "pptxgenjs": "^3.12.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-icons": "^5.3.0",
+    "sharp": "^0.33.5"
+  }
+}

@@ -113,9 +113,9 @@ jobs:
         with:
           python-version: "3.11"
       # 只跑文档契约与轻量核心单测：不启动浏览器、不导出 PDF。
-      - name: ppt 文档契约与 pdf 单元测试
+      - name: ppt 文档契约、核心单测与 pdf 单元测试
         run: |
-          cd tests/ppt-authoring
-          python3 -m unittest discover -p "test_doc*.py" -v
-          cd ../pdf-authoring
+          python3 -m pip install -r skills/ppt-authoring/requirements.txt
+          python3 -m unittest discover -s tests/ppt-authoring -v
+          cd tests/pdf-authoring
           python3 -m unittest test_pdf_authoring.TestInputIRAndAssembler test_pdf_authoring.TestTemplatesAndDiff test_pdf_authoring.TestTrack4FormsValidation -v

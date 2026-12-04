@@ -2,60 +2,111 @@
 name: ppt-authoring
 license: MIT
 description: >-
-  把材料做成 16:9 演示文稿，支持视觉选样、HTML、可编辑 PPTX、演示 PDF、PNG 和录屏。
-  触发：做 PPT、做路演或汇报 Deck、改现有幻灯片。
-  不适用于 A4/Letter 报告、简历、PDF 表单和拆并页（用 pdf-authoring），或单张架构图及流程图（用 diagram-authoring）。
-compatibility: Requires Python 3.10+ and Chrome/Chromium; editable PPTX needs python-pptx/lxml/websockets and LibreOffice for QA.
+  制作与修改 PowerPoint（.pptx）演示文稿的完整规范流程（pptx-studio）：前置环境检查、需求澄清、素材梳理、风格确定与 HTML 样例、规格锁定（style.json）、原型网格试做确认、pptxgenjs 全量制作与三层质检。
+  触发：做 PPT、幻灯片、演示稿、路演稿、汇报稿、生成或修改 .pptx 文件。
+  不适用于 A4/Letter 文档报告、简历与 PDF 表单（用 pdf-authoring），或单张架构图/流程图（用 diagram-authoring）。
+compatibility: Requires Node.js 18+ (pptxgenjs, react-icons, sharp), Python 3.10+ (python-pptx, Pillow, lxml), LibreOffice (soffice) and Poppler (pdftoppm) for visual QA.
 ---
 
-# 演示文稿制作（ppt-authoring v3）
+# PPT 制作流程（pptx-studio）
 
-新稿默认从真实材料做 HTML 放映版。先把视觉主线、构图和动效（如适用）做进浏览器，再按用途交付。普通「做 PPT」交可编辑 PPTX，明确指定 HTML、PDF 或多种格式时按指定交付。
+## 0. 路由与范围
 
-## 按现有输入选路线
+- **默认路径（新稿 / 未指定格式）**：全程使用 `pptxgenjs`（`style.json` + `content.json` + `scripts/build.js`）生成 `.pptx`。
+- **可选 Slides Artifact 分支**：若当前宿主提供 Slides 类 artifact 且用户未明确要求 `.pptx`，阶段一至五照常，阶段六至七由该 artifact 承担；视觉层质检（第 10.2 节）仍然要做。
+- **编辑已有 `.pptx`**：只改现有文件时跳过风格阶段，用 `scripts/pptx_patch.py` 局部修改，改完必须跑第 10 节质检：
 
-| 输入 | 制作与验收 |
-| --- | --- |
-| 新稿、已有自由 HTML | 用 `web_deck.py` 编译并播放，核对视觉、几何与资源。以查验后的 HTML 导出可编辑 PPTX，`pptx_hybrid.py` 保留文本框、支持的表格与图表、演讲者备注，复杂背景和图形作为底图。 |
-| 已有 `deck.spec.json`、`resolved` 或明确要求结构化 spec | 沿用 [结构化兼容管线](references/pipeline.md) 和 [样式与规格契约](references/style-architecture.md)，用 `pptx_native.py` 读取结构化 HTML 或 resolved。 |
-| 用户给出现有 PPTX，只改其中的内容 | 用 `pptx_patch.py --dump` 定位，`--patch` 生成修订稿。按同样的页数、母版和修改范围验收。 |
-| 提供官方 PPTX 模板且要求保留原母版 | 先 `pptx_inject.py --inspect` 查看可用布局与占位符，再在副本里填充。HTML 路线需要复用品牌元素时，可用 `brand_kit.py --from-pptx` 提取。 |
+  ```bash
+  python3 scripts/pptx_patch.py --dump existing.pptx --json
+  python3 scripts/pptx_patch.py --patch edits.json existing.pptx -o updated.pptx
+  ```
 
-导出格式、可编辑边界和回读命令见 [交付格式与验收](references/delivery-formats.md)。
+  操作类型见 [版式系统与构建规范](references/layout-and-build.md) 第 7 节。
+- **硬禁用**：不使用母版、主题、版式（layout）与 section；公共 pptx skill 的 Structured decks、`applyTheme`、`defineSlideMaster` 一律不用。
 
-## 开始制作前先判断是否需要交互
-
-- **先用文字确认视觉主题和配色。** 新稿或整套换风格时，根据材料提出具体方向，写清主视觉、明暗、底色和强调色。可附已有参考。只问本次还未定的部分，等用户明确确认后再生成项目样页、配图或风格板。等待期间可梳理事实和页序。
-- **方向确认后，再做同风格的多个版本。** 默认做 2–3 套可比的 HTML 样页，使用同一主题、色板和真实内容，比较构图、图文关系、排印层级或动效节奏。以同一开场或难页对照，等用户选定具体版本再铺全稿。用户明确指定样页数量或比较维度时，按其要求。见 [确认与选样](references/style-evidence.md)。
-- **沿用当前项目已明确的决定。** 用户已选好的主题、配色和样页直接沿用。已指定官方母版并要求沿用时，依据其视觉规范。仅给公司名、Logo 或参考素材时，仍需确认尚未指定的部分。明确委托自主定调或指定直接交付时可自行试排、选择和复核。局部改稿按现有风格继续。
-- 从观众要做的决定倒推页序，保留结论、事实和来源。所有候选使用可核实内容。见 [材料与页序](references/planning.md)、[设计记录](references/refined-workflow.md)。
-- 按 [视觉设计](references/visual-language.md) 和 [排印](references/typography-and-space.md) 判断场景。项目有既定品牌或母版时沿用相应资产，见 [企业品牌](references/enterprise-brands.md)。
-- 图表和图解使用真实数据或经核实的关系。新增位图由用户生成或提供，作者按 [配图交接](references/images.md) 量实际图位并交 brief，同时继续可独立完成的制作。已有素材和原生图形按用途选择。必要素材暂缺的页面作为待回填稿。
-
-## 先做好 HTML 放映版
-
-1. **用真实内容找视觉主线。** 先定观众要记住什么，再试排开场、最难讲的一页和跨页接续。各页按内容选择主体、尺度和阅读顺序。共同的排印、颜色角色或图像处理能把全套连起来，具体构图随页面任务变化。
-2. **一起审配图和配色。** 用真实图位看主体、构图、光线或材质、裁切和文字落点。解释图按实际关系选媒介，主视觉可由摄影、插画、排印或空间场景承担。先处理大面积底色与图像的关系，再定强调色，在密集表格或图表页复核。见 [配图验收](references/images.md#先审图再审图文关系) 与 [配色](references/color.md)。
-3. **按表达需要选动效和工具。** 用运动讲清过程、空间或阅读顺序，保留足够的落定阅读时间。CSS/SVG 适合简单效果，GSAP 适合编排时间轴，Three.js 适合真正需要空间组织的页面。视觉母题、工具和动效力度按当前题材决定。见 [播放与动效](references/animation.md)。
-4. **先实际播放，再导出编辑稿。** 确认方向后用 `web_delivery.py review --pilot` 复核候选，局部原稿修订按改动范围复核。完整稿用同一工具收集逐页截图和问题，修掉必处理项，检查播放中间态、落定、重播和减弱动画，再用 `release` 核对当前版本并按用途交付。可编辑对象有硬要求时先试导难页。回读实际目标应用，记录验证范围。参见 [交付流程与构图样例](references/delivery-formats.md)。
-
-## 新稿常用命令
-
-命令在 skill 目录运行。项目源 HTML 和编译产物放在同一个目录，保留相对素材路径。
+## 1. 前置检查
 
 ```bash
-# 主题、配色经确认后，对每个同风格候选重复运行
-python3 scripts/web_deck.py preview/A/source.html -o preview/A/deck.html
-python3 scripts/web_delivery.py review preview/A/deck.html --pilot --out-dir preview/A/checks
-
-# 选定样页版本后制作整套，沿用已确认的样式与色板
-python3 scripts/web_deck.py source.html -o deck.html --theme-json direction.json
-python3 scripts/autofit_check.py deck.html --autofit --write --json checks/autofit.json
-python3 scripts/web_delivery.py review deck.html --out-dir checks --theme-json direction.json
-# 打开生成的 index.html 与放映版，修复后重跑 review；使用最新报告路径、ID 和实际复核记录执行 release
+python3 scripts/check_env.py --vision-out vision-check.png --json
 ```
 
-- 候选与全稿共用确认后的主题 CSS 或同一份 `direction.json`，使用 CSS 时省略 `--theme-json`。企业母版注入与存量 PPTX 改稿走各自工具。宿主安装副本存疑时，用 `web_delivery.py version --against <该宿主实际加载的技能目录>` 比对整套资源。
-- 用 [HTML 源文件契约](references/web-composition.md) 定义页码、观看模式和动效。要检查长文案容量，可用 `slot_budget.py` 估算。在源文件解决重度溢出，Auto-Fit 只修轻度溢出，写回对象是本次编译产物，源文件改动后重新编译、复测。
-- 最终查看关键页大图与全套缩略图，检查页序、文字、图表、图片和字体。PPTX 用目标 PowerPoint 或可用的 LibreOffice 转图回读，并说明实际验证范围。需要视频、PDF 或截图时按 [交付参考](references/delivery-formats.md) 选择命令。
-- 默认改相关页面及产物。明确要求全新重做时再按 [版本隔离](references/version-reset.md) 建新版本。正式分阶段评审按 [阶段检查表](references/stage-gates.md) 记录。
+- 用读图能力查看 `vision-check.png`。能准确读出 `VISION-OK-7319`：告知用户「模型支持图像查看，开始制作」。
+- **读不出、无图或 LibreOffice 缺失：不要停工。** 明确告知视觉层将降级，交付时不得宣称视觉通过。请用户稍后导出 PNG 补做，或接受「测量层 + 结构校验」。Python 依赖缺失才停止并给出 `pip install -r requirements.txt`；新稿还缺 Node 时给出 `npm install`。
+- 中文字体按 `check_env.py` 的 `recommended_font` 写入 `style.json`（macOS 优先 `PingFang SC`，不要默认写环境里没有的 `Microsoft YaHei`）。
+
+## 2. 阶段一：需求澄清（可快进）
+
+**快路径**：用户一次给齐必须项（含可用素材或完整大纲），并已指定风格或明确「你定」→ 不再追问、跳过 HTML 样例，用附录 A 默认方向锁定 `style.json`，直接试做。
+
+**快路径判定**只看这四项：用途、受众、素材（本地文件或完整大纲）、风格（已指定或明确「你定」）。场合、页数/时长、核心信息可从材料推断，写入确认清单即可，不要为此再追问一轮。
+
+否则每轮最多 5 个问题，最多两轮。快路径四项缺失不得进入素材大纲；可默认项缺失则采用默认值并列入确认清单。
+
+- **必须项**：用途、受众与熟悉度、场合（现场少字 / 阅读版）、页数或时长（现场约 1.5–2 分钟/页）、一句话核心信息、素材（本地文件直接读，网址先抓取再读）。
+- **可默认项**：简体中文；标题加粗；16:9 `LAYOUT_WIDE`（13.33 × 7.5 英寸）；页数按时长估算。
+- **可选项**：必须沿用的色值或字体名（不收母版/模板文件）；风格参考（网址或截图）。
+
+## 3. 阶段二：素材梳理与内容大纲
+
+1. 读完全部素材。
+2. 输出逐页大纲：每页一个核心信息、唯一版式原型（第 6 节）、所需图表或图片。
+3. 数据页必须标来源；缺数据就向用户要，**严禁编造数字**。
+4. 大纲经用户确认后进入风格阶段；快路径下把大纲与试做一并交给用户看。
+
+## 4. 阶段三–四：风格与样例
+
+- **已有明确风格/参考**：复述并确认；模板网址或截图只提取版式语法、字体、配色与母题，**绝不复制其中图片、字体文件或模板元素**。
+- **无明确风格**：从 [风格目录与模板参考](references/styles-and-fonts.md) 推荐 3 个风格；可附 1–2 个当场复验可访问的模板站（附录 B）。请用户选 1 个。
+- **HTML 样例（仅配色未定时做）**：
+  - 已选风格、未定配色：1 个风格 × 3 套配色，同一 HTML，4 张代表页（封面、要点、数据、对比/引言），用真实主题，禁用 lorem。
+  - 风格也未选：最多 3 个风格，每个 1 套默认配色（不要 3×3）。
+  - PPT 可复现：只用安全字体；禁用渐变、模糊阴影、毛玻璃、网络字体。
+- 风格与配色都已定：跳过 HTML，直接写 `style.json`。
+
+## 5. 阶段五：锁定规格（style.json）
+
+写入项目目录 `style.json`（唯一风格真源）。此后颜色与字体只从该文件读。锁定后改风格必须说明影响并经用户确认。
+
+- 字段 Schema 见 [版式系统与构建规范](references/layout-and-build.md)。
+
+## 6. 阶段六：原型 + 网格
+
+基于 12 列网格与 12 个原型（`cover` / `section` / `statement` / `points` / `split` / `stats` / `chart` / `compare` / `process` / `table` / `quote` / `closing`）。`content.json` 每页只选一个原型并填槽位：
+
+```bash
+node scripts/build.js --style style.json --content content.json --out deck.pptx
+```
+
+改版式时换原型或改槽位，不手改坐标；原型不够先扩 `scripts/build.js`。超限条目不要截断，应拆页（脚本会报错）。槽位表与硬规则见 [版式系统与构建规范](references/layout-and-build.md)。
+
+## 7. 阶段七：试做与确认
+
+1. 试做 4–6 页（稿件更短则全做），覆盖封面、要点、数据、最难页、结尾。
+2. 跑第 10 节质检。有渲染图则发给用户；无图则发测量层报告并标明视觉待补，不得假装已看过版式。
+3. 反馈分层：美感 → `style.json`；某类版式 → 对应原型；单页内容 → `content.json`。
+
+## 8. 阶段八：全量制作
+
+补全 `content.json` 批量构建，跑通第 10 节，交付 `.pptx`（按需附 PDF）、`style.json` 与 `content.json`。
+
+## 10. 三层质检（缺一不可；无图不得下视觉结论）
+
+清单与报告格式见 [三层质检协议](references/qa-protocol.md)。
+
+```bash
+python3 scripts/measure_pptx.py deck.pptx --json qa/measure.json
+python3 scripts/office/soffice.py deck.pptx --out-pdf qa/deck.pdf --png-dir qa/pages --dpi 200 --quadrants
+python3 scripts/slide_text.py deck.pptx
+python3 scripts/office/validate.py deck.pptx
+```
+
+- 测量层错误必须为 0 才能进入视觉层。
+- 无法本地渲染时请用户导出 PNG；**没看到图就不报告视觉结论**，可先交付测量层 + 结构校验并标明视觉待补。
+- 新稿修复只改 `content.json` / `style.json` / `build.js`，不手改 `.pptx` XML。存量编辑走 `pptx_patch.py`。
+
+## 11. 退出与禁止事项
+
+四项同时满足才算完成：测量层 0 错误；视觉层 10 项全页通过（或已书面降级并经用户接受）；最终校验通过；用户确认全量结果。
+
+- **严禁**：母版/主题/layout/section；推荐未验证模板网址；复制模板素材；风格未定时做正式页（快路径除外）；试做确认前做全量页；静默改已锁风格；未看图下视觉结论；编造数据；超限条目静默截断。
+- **pptxgenjs 易错点**（完整列表见构建规范）：颜色 6 位 hex 不带 `#`；阴影 `offset >= 0`；列表用 `bullet: true`；堆叠柱图 `dataLabelPosition` 不用 `outEnd`；字距用 `charSpacing`；每个非占位 `addText` 设 `isTextBox: true`；每文件只 `new PptxGenJS()` 一次。
