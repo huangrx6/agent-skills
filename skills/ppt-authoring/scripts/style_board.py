@@ -61,10 +61,9 @@ def _render_mini_slide(d: dict[str, Any], title: str, subtitle: str, points: lis
     pol = d["polarity"]
     et = html_lib.escape(title)
     es = html_lib.escape(subtitle)
-    kv, kl = html_lib.escape(kpi[0]), html_lib.escape(kpi[1])
+    kv, kl = (html_lib.escape(part) for part in kpi)
+    no_kpi = "" if kv else " hidden"
     pts = [html_lib.escape(p) for p in points[:3]]
-    while len(pts) < 3:
-        pts.append("关键论据与结构化洞察")
 
     # 1. SWISS GRID — Zero rounded cards, bold hairline rules, oversized typographic numeral
     if lg == "swiss-grid":
@@ -79,12 +78,11 @@ def _render_mini_slide(d: dict[str, Any], title: str, subtitle: str, points: lis
           <div class="sw-bar" style="background:{t['--accent']};"></div>
           <div class="sw-head" style="border-bottom:1.5px solid {t['--text']};">
             <span style="font-family:{t['--font-mono']};letter-spacing:0.12em;">SWISS EDITION · 01</span>
-            <span style="color:{t['--text-muted']};">2026</span>
           </div>
           <div class="sw-body">
             <div class="sw-left" style="border-right:1px solid {t['--border']};">
-              <div class="sw-kpi" style="color:{t['--accent']};font-family:'DIN Condensed','Avenir Next Condensed',{t['--font-display']};">{kv}</div>
-              <div class="sw-kl" style="color:{t['--text-muted']};">{kl}</div>
+              <div class="sw-kpi" style="color:{t['--accent']};font-family:'DIN Condensed','Avenir Next Condensed',{t['--font-display']};"{no_kpi}>{kv}</div>
+              <div class="sw-kl" style="color:{t['--text-muted']};"{no_kpi}>{kl}</div>
               <div class="sw-sub" style="color:{t['--text-muted']};border-top:1px solid {t['--border']};">{es}</div>
             </div>
             <div class="sw-right">
@@ -128,7 +126,7 @@ def _render_mini_slide(d: dict[str, Any], title: str, subtitle: str, points: lis
             <span style="color:{t['--text-muted']};letter-spacing:0.14em;font-size:9px;">KEYNOTE STAGE</span>
           </div>
           <div class="cin-center">
-            <div class="cin-kpi" style="color:{t['--accent']};font-family:'DIN Condensed','Avenir Next',{t['--font-display']};">{kv} <small style="color:{t['--text-muted']};">{kl}</small></div>
+            <div class="cin-kpi" style="color:{t['--accent']};font-family:'DIN Condensed','Avenir Next',{t['--font-display']};"{no_kpi}>{kv} <small style="color:{t['--text-muted']};">{kl}</small></div>
             <h2 class="cin-title" style="font-family:{t['--font-display']};font-weight:800;letter-spacing:-0.03em;">{et}</h2>
             <p class="cin-sub" style="color:{t['--text-muted']};">{es}</p>
           </div>
@@ -150,7 +148,7 @@ def _render_mini_slide(d: dict[str, Any], title: str, subtitle: str, points: lis
         <div class="mini-slide ms-editorial" style="background:{t['--bg']};color:{t['--text']};font-family:{t['--font-body']};">
           <aside class="ed-spine" style="background:{spine_bg};color:{spine_fg};">
             <div class="ed-issue" style="color:{spine_muted};">FOLIO · 01</div>
-            <div>
+            <div{no_kpi}>
               <div class="ed-kpi" style="font-family:'Didot','Bodoni 72','Songti SC',serif;">{kv}</div>
               <div class="ed-kl" style="color:{spine_muted};">{kl}</div>
             </div>
@@ -166,7 +164,7 @@ def _render_mini_slide(d: dict[str, Any], title: str, subtitle: str, points: lis
           </section>
         </div>"""
 
-    # 4. BLUEPRINT FRAME — Technical engineering grid, precision area chart, hairline spec ledger
+    # 4. BLUEPRINT FRAME — Technical engineering grid, schematic, hairline spec ledger
     if lg == "blueprint-frame":
         dot = "rgba(255,255,255,0.11)" if pol == "dark" else "rgba(15,23,42,0.11)"
         spec_rows = "".join(
@@ -188,8 +186,8 @@ def _render_mini_slide(d: dict[str, Any], title: str, subtitle: str, points: lis
                 <div class="bp-specs">{spec_rows}</div>
               </div>
               <div class="bp-chart-box" style="border-left:1px solid {t['--border']};">
-                <div class="bp-kpi" style="color:{t['--accent']};font-family:'DIN Condensed',{t['--font-mono']};">{kv}</div>
-                <div class="bp-kl" style="color:{t['--text-muted']};">{kl}</div>
+                <div class="bp-kpi" style="color:{t['--accent']};font-family:'DIN Condensed',{t['--font-mono']};"{no_kpi}>{kv}</div>
+                <div class="bp-kl" style="color:{t['--text-muted']};"{no_kpi}>{kl}</div>
                 <svg viewBox="0 0 180 88" class="bp-svg" aria-hidden="true">
                   <defs>
                     <linearGradient id="bg{idx}" x1="0" y1="0" x2="0" y2="1">
@@ -197,11 +195,10 @@ def _render_mini_slide(d: dict[str, Any], title: str, subtitle: str, points: lis
                       <stop offset="100%" stop-color="{t['--accent']}" stop-opacity="0.02"/>
                     </linearGradient>
                   </defs>
-                  <line x1="0" y1="22" x2="180" y2="22" stroke="{t['--border']}" stroke-dasharray="3 3"/>
-                  <line x1="0" y1="52" x2="180" y2="52" stroke="{t['--border']}" stroke-dasharray="3 3"/>
-                  <path d="M 4 78 L 44 64 L 84 68 L 128 36 L 174 14 L 174 84 L 4 84 Z" fill="url(#bg{idx})"/>
-                  <path d="M 4 78 L 44 64 L 84 68 L 128 36 L 174 14" fill="none" stroke="{t['--accent']}" stroke-width="2.4"/>
-                  <circle cx="174" cy="14" r="3.8" fill="{t['--accent']}"/>
+                  <path d="M 50 44 H 72 M 108 44 H 130" fill="none" stroke="{t['--accent']}" stroke-width="2"/>
+                  <rect x="14" y="26" width="36" height="36" fill="url(#bg{idx})" stroke="{t['--accent']}"/>
+                  <rect x="72" y="26" width="36" height="36" fill="url(#bg{idx})" stroke="{t['--accent']}"/>
+                  <rect x="130" y="26" width="36" height="36" fill="url(#bg{idx})" stroke="{t['--accent']}"/>
                 </svg>
               </div>
             </div>
@@ -227,33 +224,28 @@ def _render_mini_slide(d: dict[str, Any], title: str, subtitle: str, points: lis
             <p class="ent-sub">{es}</p>
           </div>
           <div class="ent-bottom">
-            <span style="font-size:9px;color:#59657D;">2026 年 · 官方汇报母版</span>
+            <span style="font-size:9px;color:#59657D;">品牌母版示意</span>
             <span class="ent-ai" style="color:{t['--accent']};">AI</span>
           </div>
         </div>"""
 
     # 5. BENTO MODULAR — Asymmetric hero visual block + stacked high-contrast detail strip (no generic 3-equal cards!)
     inner_hi = "inset 0 1px 0 rgba(255,255,255,0.10)" if pol == "dark" else "0 1px 2px rgba(15,23,42,0.05)"
+    notes = "".join(f'<div class="bn-p">· {p}</div>' for p in pts[:2])
     return f"""
     <div class="mini-slide ms-bento" style="background:{t['--bg']};color:{t['--text']};font-family:{t['--font-body']};">
       <div class="bn-hero" style="background:{t['--surface']};border:1px solid {t['--border']};box-shadow:{inner_hi};">
         <div class="bn-accent-dot" style="background:{t['--accent']};"></div>
         <h2 class="bn-title" style="font-family:{t['--font-display']};font-weight:700;">{et}</h2>
         <p class="bn-sub" style="color:{t['--text-muted']};">{es}</p>
-        <div class="bn-bars">
-          <div class="bn-bar"><span style="width:88%;background:{t['--accent']};"></span></div>
-          <div class="bn-bar"><span style="width:64%;background:{t['--secondary']};"></span></div>
-          <div class="bn-bar"><span style="width:94%;background:{t['--accent']};opacity:0.55;"></span></div>
-        </div>
       </div>
       <div class="bn-side">
-        <div class="bn-kpi-tile" style="background:{t['--accent']};color:#FFFFFF;">
+        <div class="bn-kpi-tile" style="background:{t['--accent']};color:{t['--bg']};"{no_kpi}>
           <div class="bn-kv" style="font-family:'DIN Condensed','Avenir Next',sans-serif;">{kv}</div>
           <div class="bn-kl">{kl}</div>
         </div>
         <div class="bn-note-tile" style="background:{t['--surface-alt']};border:1px solid {t['--border']};">
-          <div class="bn-p">· {pts[0]}</div>
-          <div class="bn-p">· {pts[1]}</div>
+          {notes}
         </div>
       </div>
     </div>"""
@@ -418,11 +410,10 @@ def build_board_html(
   .bn-accent-dot {{ width: 22px; height: 4px; border-radius: 2px; }}
   .bn-title {{ font-size: 18px; line-height: 1.24; }}
   .bn-sub {{ font-size: 10px; line-height: 1.4; }}
-  .bn-bars {{ display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }}
-  .bn-bar {{ height: 6px; background: rgba(128,128,128,0.16); border-radius: 99px; overflow: hidden; }}
-  .bn-bar span {{ display: block; height: 100%; border-radius: 99px; }}
   .bn-side {{ display: grid; grid-template-rows: 1.05fr 0.95fr; gap: 10px; }}
+  .bn-side:has(.bn-kpi-tile[hidden]) {{ grid-template-rows: 1fr; }}
   .bn-kpi-tile {{ border-radius: 10px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; }}
+  [hidden] {{ display: none !important; }}
   .bn-kv {{ font-size: 40px; font-weight: 800; line-height: 0.95; }}
   .bn-kl {{ font-size: 10px; opacity: 0.9; }}
   .bn-note-tile {{ border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; justify-content: center; gap: 6px; }}
@@ -536,26 +527,48 @@ async def _capture_png(html_path: Path, png_path: Path, chrome: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Generate a 1-page multi-option visual moodboard (HTML + PNG)")
-    ap.add_argument("--title", required=True, help="Deck working title")
-    ap.add_argument("--subtitle", default="核心结论与视觉方向快速定调", help="Deck subtitle")
-    ap.add_argument("--points", default="核心结论先行|关键证据与指标对比|行动路径与里程碑",
-                    help="Pipe-separated sample points (up to 3)")
-    ap.add_argument("--kpi", default="+42%|关键效率提升", help="Sample KPI as 'value|label'")
+    ap.add_argument("--title", help="Deck working title")
+    ap.add_argument("--subtitle", default="", help="Deck subtitle")
+    ap.add_argument("--points", default="", help="Pipe-separated points from the source (up to 3)")
+    ap.add_argument("--kpi", default="", help="Optional KPI from the source as 'value|label'")
     ap.add_argument("--topic", default="", help="Topic keywords for taste_deal")
     ap.add_argument("--pick", type=int, default=3, help="Number of options (2 or 3)")
     ap.add_argument("--brand", default=None, help="Brand hex color override")
     ap.add_argument("--surface", choices=("any", "light", "dark"), default="any")
     ap.add_argument("--register", choices=("any", "enterprise", "editorial", "showcase"), default="any")
     ap.add_argument("--history", type=Path, default=None, help="Optional .ppt-history.json")
-    ap.add_argument("--out", type=Path, required=True, help="Output style-board.html path")
+    ap.add_argument("--out", type=Path, help="Output style-board.html path")
     ap.add_argument("--png", type=Path, default=None, help="Output style-board.png path (captures via Chrome CDP)")
-    ap.add_argument("--json", type=Path, default=None, help="Optional JSON dump of the dealt directions")
+    ap.add_argument("--json", type=Path, help="Options JSON when generating a board, selected theme JSON with --select")
+    ap.add_argument("--select", help="Select the option letter shown on the board")
+    ap.add_argument("--from-json", type=Path, help="Options JSON generated with the board")
     ap.add_argument("--chrome", default=None, help="Explicit Chrome executable")
     args = ap.parse_args(argv)
 
-    points = [p.strip() for p in args.points.split("|") if p.strip()] or ["核心论点一", "核心论点二", "核心论点三"]
-    kpi_parts = [p.strip() for p in args.kpi.split("|", 1)]
-    kpi = (kpi_parts[0], kpi_parts[1] if len(kpi_parts) > 1 else "关键指标")
+    if args.select is not None:
+        if not args.from_json or not args.json:
+            ap.error("--select requires --from-json and --json")
+        try:
+            options = json.loads(args.from_json.read_text(encoding="utf-8"))["directions"]
+            if not isinstance(options, list) or not all(
+                isinstance(option, dict) and isinstance(option.get("tokens"), dict) for option in options
+            ):
+                raise ValueError("Expected a list of directions with theme tokens")
+            letters = {chr(65 + i): option for i, option in enumerate(options)}
+            selected = letters[args.select.strip().upper()]
+            payload = json.dumps(selected, ensure_ascii=False, indent=2) + "\n"
+            args.json.parent.mkdir(parents=True, exist_ok=True)
+            args.json.write_text(payload, encoding="utf-8")
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            ap.error(f"Cannot select {args.select!r} from {args.from_json}: {exc}")
+        print(f"✓ selected {args.select.upper()}: {args.json}")
+        return 0
+    if args.from_json or not args.title or not args.out:
+        ap.error("Generating a board requires --title and --out. Use --from-json with --select.")
+
+    points = [p.strip() for p in args.points.split("|") if p.strip()]
+    value, _, label = args.kpi.partition("|")
+    kpi = (value.strip(), label.strip())
 
     directions = taste_deal.deal_directions(
         topic=args.topic or f"{args.title} {args.subtitle}",

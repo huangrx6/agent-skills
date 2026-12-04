@@ -76,6 +76,11 @@ def has_content(block: str) -> bool:
     return len(re.sub(r"[\s|\-:]", "", body)) >= 3
 
 
+def recorded_choice(block: str, label: str) -> bool:
+    match = re.search(rf"^-[ \t]*{re.escape(label)}[：:][ \t]*(\S[^\n]*)$", block, re.M)
+    return bool(match and not match[1].startswith(("待定", "待确认", "未确认", "待选")))
+
+
 def slides(source: Path) -> int:
     return len(re.findall(r'class="[^"]*\bslide\b', read(source))) if source.exists() else 0
 
@@ -96,18 +101,24 @@ def evidence_problems(root: Path, gate: str) -> list[str]:
             out.append("design.md 的「视觉分镜」还没写（每页一个问题）")
 
     elif gate == "G2":
-        if not has_content(section(md, "参考拆解")):
-            out.append("design.md 的「参考拆解」还没写")
-        if "用户依据" not in md:
-            out.append("design.md 缺「用户依据」一行（用户看到的是哪张页面/哪种样张）")
+        if "## 视觉主题与配色" in md:
+            confirmation = section(md, "视觉主题与配色")
+            for label in ("视觉主题", "配色", "确认依据"):
+                if not recorded_choice(confirmation, label):
+                    out.append(f"design.md 的「视觉主题与配色」缺少已确认的「{label}」")
+        else:
+            # Preserve already-approved projects using the prior design record.
+            refs = root / "refs"
+            if (not has_content(section(md, "参考拆解")) or "用户依据" not in md or
+                    not (refs.is_dir() and any(p.is_file() for p in refs.iterdir()))):
+                out.append("design.md 缺少已确认的视觉主题、配色和依据")
         version = re.match(r"^v(\d+)-", root.name)
         if version and int(version.group(1)) >= 2 and not has_content(section(md, "与上一版的差异")):
             out.append("v2 起要先写「与上一版的差异」")
-        refs = root / "refs"
-        if not (refs.is_dir() and any(p.is_file() for p in refs.iterdir())):
-            out.append("refs/ 没有参考截图；A 档证据需要同媒介页面截图，B 档需要样张截图")
 
     elif gate == "G3":
+        if "## 视觉主题与配色" in md and not recorded_choice(section(md, "样页选择"), "选定版本"):
+            out.append("design.md 的「样页选择」缺少用户选定的版本")
         shots = sorted(preview.glob("**/*.png")) if preview.is_dir() else []
         if len(shots) < 3:
             out.append(f"preview/ 只有 {len(shots)} 张实际渲染截图，样页至少 3 张")

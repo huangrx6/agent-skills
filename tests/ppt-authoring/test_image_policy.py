@@ -76,10 +76,9 @@ class TestNoGenerationEntrypoints(unittest.TestCase):
 
 
 class TestSkillPolicy(unittest.TestCase):
-    def test_entry_states_handoff_only(self) -> None:
+    def test_entry_routes_to_image_handoff(self) -> None:
         text = (ROOT / "skills/ppt-authoring/SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("不代用户生图（硬约束）", text)
-        self.assertIn("配图只交接、不代生", text)
+        self.assertIn("[配图交接](references/images.md)", text)
         for stale in ("有生图能力就按本版提示词生成", "能生成就生成", "先自己生成或从可授权素材站获取"):
             self.assertNotIn(stale, text)
 

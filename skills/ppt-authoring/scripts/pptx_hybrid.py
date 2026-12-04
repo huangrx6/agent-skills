@@ -26,11 +26,13 @@ import base64
 import importlib.util
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -42,8 +44,10 @@ SLIDE_W_IN = 13.3333333333
 SLIDE_H_IN = 7.5
 PX_TO_IN = SLIDE_W_IN / 1600.0
 PX_TO_PT = PX_TO_IN * 72.0  # 0.6 pt per 1600x900 CSS px
+CJK_TEXT = re.compile(r"[\u3000-\u30ff\u3400-\u9fff\uac00-\ud7a3\U00020000-\U000323af]")
 
 
+@cache
 def _load(name: str):
     path = HERE / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"_ph_{name}", path)
@@ -57,6 +61,20 @@ def _load(name: str):
 
 browser = _load("browser")
 pptx_validate = _load("pptx_validate")
+
+
+@cache
+def _east_asian_family(font_stack: str):
+    return _load("pptx_native").east_asian_family(font_stack)
+
+
+def _set_run_font_family(run, data):
+    family = data.get("fontFamily") or "PingFang SC"
+    run.font.name = family
+    if CJK_TEXT.search(run.text):
+        face = _east_asian_family(data.get("fontStack") or family)
+        if face:
+            _load("pptx_native").set_east_asian_font(run, face)
 
 
 def _connect():
@@ -312,9 +330,6 @@ def _add_native_table(slide, tdata: dict[str, Any], slide_idx: int, align_map: d
             if bg_rgb is not None:
                 cell.fill.solid()
                 cell.fill.fore_color.rgb = bg_rgb
-            elif cdata.get("isHeader"):
-                cell.fill.solid()
-                cell.fill.fore_color.rgb = RGBColor(240, 245, 250)
             else:
                 cell.fill.background()
 
@@ -334,7 +349,7 @@ def _add_native_table(slide, tdata: dict[str, Any], slide_idx: int, align_map: d
                 p.alignment = align_map.get(str(cdata.get("align", "left")).lower(), PP_ALIGN.LEFT)
                 run = p.add_run()
                 run.text = line
-                run.font.name = cdata.get("fontFamily") or "PingFang SC"
+                _set_run_font_family(run, cdata)
                 fpx = float(cdata.get("fontSizePx") or 16)
                 run.font.size = Pt(max(8.0, round(fpx * PX_TO_PT, 1)))
                 run.font.bold = bool(cdata.get("isHeader")) or int(cdata.get("fontWeight", 400)) >= 600
@@ -541,7 +556,7 @@ def build_pptx(slides_data: list[dict[str, Any]], out_path: Path, *, enable_morp
                         p.line_spacing = round(ratio, 2)
                 run = p.add_run()
                 run.text = line
-                run.font.name = tb.get("fontFamily") or "PingFang SC"
+                _set_run_font_family(run, tb)
                 run.font.size = Pt(max(8.0, round(tb["fontSizePx"] * PX_TO_PT, 1)))
                 run.font.bold = int(tb.get("fontWeight", 400)) >= 600
                 run.font.italic = bool(tb.get("italic", False))
@@ -595,6 +610,14 @@ def main(argv: list[str] | None = None) -> int:
     if not args.html.is_file():
         print(f"✗ HTML not found: {args.html}", file=sys.stderr)
         return 2
+    for source in (args.html, args.theme_json):
+        if source is not None and (source.resolve() == args.output.resolve()
+                                   or (source.exists() and args.output.exists() and source.samefile(args.output))):
+            ap.error("Output PPTX would overwrite the HTML or theme JSON")
+    try:
+        tokens = pptx_validate._load_theme_tokens(args.theme_json) if args.theme_json else None
+    except (OSError, ValueError) as exc:
+        ap.error(str(exc))
 
     chrome = browser.find_chrome(args.chrome)
     slides_data = asyncio.run(
@@ -605,7 +628,6 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     stats = build_pptx(slides_data, args.output, enable_morph=not args.no_morph)
-    tokens = pptx_validate._load_theme_tokens(args.theme_json) if args.theme_json else None
     pptx_validate.clean_and_apply_theme(args.output, tokens)
     val = pptx_validate.validate_pptx(args.output)
     if val["status"] != "pass":

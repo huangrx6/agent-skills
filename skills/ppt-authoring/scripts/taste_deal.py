@@ -300,6 +300,27 @@ def deal_directions(
     return directions
 
 
+def load_theme_tokens(path: Path) -> dict[str, str]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("Theme JSON must be an object")
+    if "directions" in data and "tokens" not in data:
+        directions = data["directions"]
+        if not isinstance(directions, list) or len(directions) != 1:
+            raise ValueError("Theme JSON needs one selected direction. Use style_board.py --select with the options JSON.")
+        data = directions[0]
+        if not isinstance(data, dict):
+            raise ValueError("Selected direction must be an object")
+    tokens = data.get("tokens", data)
+    if not isinstance(tokens, dict) or not tokens or not all(
+        re.fullmatch(r"--[a-zA-Z0-9_-]+", key) and isinstance(value, str)
+        and not re.search(r"[<>{};\r\n]|/\*|\*/", value)
+        for key, value in tokens.items()
+    ):
+        raise ValueError("Theme JSON needs a nonempty dictionary of CSS custom properties and simple string values")
+    return tokens
+
+
 def _parse_axes(raw: str) -> dict[str, str]:
     out: dict[str, str] = {}
     for pair in raw.split(","):

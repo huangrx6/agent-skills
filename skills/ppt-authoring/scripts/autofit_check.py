@@ -1,20 +1,11 @@
 #!/usr/bin/env python3
 """Single-session Chrome Auto-Fit & Layout/Quality Check for ppt-authoring v3.
 
-Measures every <section class="slide"> on a 1600x900 canvas in ONE headless Chrome CDP
-session:
-  1. Hard geometry checks: text outside slide, container clipping/scroll overflow,
-     text-to-text collisions, SVG missing viewBox or overflow, placeholder labels.
-  2. Visual Floor checks: body font floor (>=18px), WCAG contrast ratio on solid backgrounds,
-     excessive text font families (>=3).
-  3. Deterministic Auto-Fit Repair Ladder (--autofit):
-     For minor overflows (<=15% overflow ratio), tests 3 non-destructive tiers in-browser:
-       Tier 1: tighten spacing (--ppt-gap-scale: 0.84)
-       Tier 2: tighten card padding (--ppt-pad-scale: 0.84)
-       Tier 3: nudge body font size (-1px..-2px, clamped >=18px floor)
-     With --write, injects a clean <style data-ppt-autofit> block into the HTML so the
-     slide converges in 1 pass. For >15% overflow, refuses to shrink to micro-text and
-     returns exact px + character deficit diagnostics.
+Measures every <section class="slide"> on a 1600x900 canvas in Chrome. Checks
+overflow, clipping, placeholder labels, and common text/SVG layout issues.
+For overflow up to 15%, --autofit tries smaller gaps, then card padding, then
+1–2px smaller body text with an 18px floor. --write tests the same CSS from
+disk in a fresh browser before replacing the HTML file.
 
 Usage:
     python3 scripts/autofit_check.py deck.html --json checks/autofit.json
@@ -26,7 +17,9 @@ import argparse
 import asyncio
 import importlib.util
 import json
+import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -256,7 +249,7 @@ window.__pptAutofitInspect = function(slide) {
     issues,
     errorCount: issues.filter(i => i.severity === 'error').length,
     warningCount: issues.filter(i => i.severity === 'warning').length,
-    maxOverflowRatio: round(maxOverflowRatio),
+    maxOverflowRatio,
     maxOverflowPx: round(maxOverflowPx),
     minBodyFont: minBodyFont !== null ? round(minBodyFont) : null,
     textFamilies: Array.from(textFamilies),
@@ -268,13 +261,57 @@ window.__pptAutofitInspect = function(slide) {
     }
   };
 };
+
+window.__pptAutofitRules = function(slide, gapScale, padScale, fontDelta) {
+  const page = slide.dataset.slide;
+  const numbered = /^\d+$/.test(page || '') ? `section.slide[data-slide="${page}"]` : null;
+  const slideSelector = numbered && document.querySelectorAll(numbered).length === 1 ? numbered : null;
+  const selector = el => {
+    const parts = [];
+    for (let node = el; node !== document.body; node = node.parentElement) {
+      if (node === slide && slideSelector) return [slideSelector, ...parts].join(' > ');
+      const index = Array.prototype.indexOf.call(node.parentElement.children, node);
+      parts.unshift(`:nth-child(${index + 1})`);
+    }
+    return ['body', ...parts].join(' > ');
+  };
+  const rules = [];
+  const add = (el, properties, adjust) => {
+    const computed = getComputedStyle(el);
+    const declarations = properties.flatMap(property => {
+      const value = computed.getPropertyValue(property);
+      if (!/^\d+(?:\.\d+)?px$/.test(value)) return [];
+      const base = parseFloat(value);
+      const next = Math.round(adjust(base) * 100) / 100;
+      return next < base ? [`${property}: ${next}px !important;`] : [];
+    });
+    if (declarations.length) rules.push(`${selector(el)} { ${declarations.join(' ')} }`);
+  };
+  const layoutGroups = slide.querySelectorAll('[class*="grid"], [class*="row"], [class*="cols"]');
+  for (const el of [slide, ...layoutGroups]) {
+    add(el, ['row-gap', 'column-gap'], base => base * gapScale);
+  }
+  if (padScale < 1) {
+    for (const el of slide.querySelectorAll('[class*="card"]')) {
+      add(el, ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'], base => base * padScale);
+    }
+  }
+  if (fontDelta) {
+    for (const el of slide.querySelectorAll('p, li')) {
+      if (!el.closest('aside.notes, footer, figcaption, svg, pre')) {
+        add(el, ['font-size'], base => Math.max(18, base + fontDelta));
+      }
+    }
+  }
+  return rules.join('\n');
+};
 """
 
 AUTOFIT_LADDER = [
-    {"tier": 1, "name": "tighten-gap", "css": "gap: calc(var(--ppt-base-gap, 24px) * 0.82); --ppt-gap-scale: 0.82;"},
-    {"tier": 2, "name": "tighten-pad", "css": "--ppt-gap-scale: 0.82; --ppt-pad-scale: 0.82;"},
-    {"tier": 3, "name": "nudge-font-1px", "fontDelta": -1, "css": "--ppt-gap-scale: 0.82; --ppt-pad-scale: 0.82;"},
-    {"tier": 4, "name": "nudge-font-2px", "fontDelta": -2, "css": "--ppt-gap-scale: 0.80; --ppt-pad-scale: 0.80;"},
+    ("tighten-gap", 0.82, 1.0, 0),
+    ("tighten-pad", 0.82, 0.82, 0),
+    ("nudge-font-1px", 0.82, 0.82, -1),
+    ("nudge-font-2px", 0.80, 0.80, -2),
 ]
 
 
@@ -376,37 +413,28 @@ async def inspect_deck(html_path: Path, *, autofit: bool = False, chrome: str) -
                     rep["autofitApplied"] = None
 
                     if autofit and rep["errorCount"] > 0 and 0 < rep["maxOverflowRatio"] <= 0.15:
-                        # Try deterministic non-destructive ladder in-browser
-                        for step in AUTOFIT_LADDER:
-                            delta = step.get("fontDelta", 0)
-                            test_rep = await eval_js(f"""
+                        for name, gap, pad, delta in AUTOFIT_LADDER:
+                            probe = await eval_js(f"""
                               (() => {{
                                 const s = document.querySelectorAll('section.slide')[{idx}];
-                                const id = 'ppt-af-probe';
-                                let st = document.getElementById(id);
-                                if (!st) {{ st = document.createElement('style'); st.id = id; document.head.appendChild(st); }}
-                                const sel = 'section.slide:nth-of-type({idx + 1})';
-                                let rules = sel + ' {{ {step["css"]} }}';
-                                if ({delta} !== 0) {{
-                                  rules += sel + ' p, ' + sel + ' li {{ font-size: max(18px, calc(1em + {delta}px)); }}';
+                                const css = window.__pptAutofitRules(s, {gap}, {pad}, {delta});
+                                if (!css) return null;
+                                const style = document.createElement('style');
+                                style.textContent = css;
+                                document.head.appendChild(style);
+                                try {{
+                                  return {{css, report: window.__pptAutofitInspect(s)}};
+                                }} finally {{
+                                  style.remove();
                                 }}
-                                rules += sel + ' [class*="grid"], ' + sel + ' [class*="row"], ' + sel + ' [class*="cols"] {{ gap: calc(20px * var(--ppt-gap-scale, 1)); }}';
-                                rules += sel + ' [class*="card"] {{ padding: calc(22px * var(--ppt-pad-scale, 1)); }}';
-                                st.textContent = rules;
-                                return window.__pptAutofitInspect(s);
                               }})()
                             """)
-                            if test_rep["errorCount"] == 0:
-                                rep = test_rep
+                            if probe and probe["report"]["errorCount"] == 0:
+                                rep = probe["report"]
                                 rep["slide"] = idx + 1
-                                rep["autofitApplied"] = step["name"]
-                                sel = f"section.slide:nth-of-type({idx + 1})"
-                                rule = f"{sel} {{ {step['css']} }}"
-                                if delta != 0:
-                                    rule += f" {sel} p, {sel} li {{ font-size: max(18px, calc(1em + {delta}px)); }}"
-                                applied_css_rules.append(rule)
+                                rep["autofitApplied"] = name
+                                applied_css_rules.append(probe["css"])
                                 break
-                        await eval_js("const st = document.getElementById('ppt-af-probe'); if (st) st.remove();")
                     elif rep["maxOverflowRatio"] > 0.15:
                         rep["diagnostic"] = (
                             f"Overflow {int(rep['maxOverflowRatio'] * 100)}% ({rep['maxOverflowPx']}px) exceeds 15% Auto-Fit ceiling; "
@@ -433,21 +461,46 @@ async def inspect_deck(html_path: Path, *, autofit: bool = False, chrome: str) -
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 proc.kill()
+                proc.wait()
+            if proc.stderr is not None:
+                proc.stderr.close()
 
 
-def inject_autofit_css(html_path: Path, css: str) -> None:
-    if not css.strip():
-        return
-    text = html_path.read_text(encoding="utf-8")
+def with_autofit_css(text: str, css: str) -> str:
+    pattern = re.compile(r'<style\s+data-ppt-autofit="1">(.*?)</style>', re.S)
+    if match := pattern.search(text):
+        css = f"{match[1].strip()}\n{css}"
+        text = text[:match.start()] + text[match.end():]
     block = f'<style data-ppt-autofit="1">\n{css}\n</style>'
-    pattern = re.compile(r'<style\s+data-ppt-autofit="1">.*?</style>', re.S)
-    if pattern.search(text):
-        updated = pattern.sub(block, text, count=1)
-    elif "</head>" in text:
-        updated = text.replace("</head>", f"{block}\n</head>", 1)
-    else:
-        updated = block + "\n" + text
-    html_path.write_text(updated, encoding="utf-8")
+    if end := re.search(r"</head\s*>", text, re.I):
+        return text[:end.start()] + block + "\n" + text[end.start():]
+    return block + "\n" + text
+
+
+async def write_verified_autofit(target: Path, original: bytes, report: dict[str, Any], chrome: str) -> dict[str, Any]:
+    modified = with_autofit_css(original.decode("utf-8"), report["autofitCss"])
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".autofit-", suffix=".html", delete=False) as tmp:
+        candidate = Path(tmp.name)
+    try:
+        candidate.write_text(modified, encoding="utf-8")
+        checked = await inspect_deck(candidate, chrome=chrome)
+        pairs = list(zip(checked["slides"], report["slides"]))
+        if checked["slideCount"] != report["slideCount"] or any(
+            actual["errorCount"] > planned["errorCount"] for actual, planned in pairs
+        ):
+            baseline = await inspect_deck(target, chrome=chrome)
+            baseline.update(status="fail", writeError="Auto-Fit failed the fresh-browser check; HTML was kept as-is.")
+            return baseline
+        if target.read_bytes() != original:
+            raise RuntimeError("HTML changed while Auto-Fit was verifying it. Retry against the latest file.")
+        candidate.chmod(stat.S_IMODE(target.stat().st_mode))
+        os.replace(candidate, target)
+        checked.update(html=str(target), autofitCss=report["autofitCss"])
+        for actual, planned in pairs:
+            actual["autofitApplied"] = planned["autofitApplied"]
+        return checked
+    finally:
+        candidate.unlink(missing_ok=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -462,11 +515,18 @@ def main(argv: list[str] | None = None) -> int:
     if not args.html.is_file():
         print(f"✗ File not found: {args.html}", file=sys.stderr)
         return 2
+    target = args.html.resolve()
+    if args.json and (args.json.resolve() == target or (args.json.exists() and args.json.samefile(target))):
+        ap.error("--json would overwrite the HTML file")
 
     chrome = browser.find_chrome(args.chrome)
-    report = asyncio.run(inspect_deck(args.html, autofit=args.autofit, chrome=chrome))
-    if args.autofit and args.write and report["autofitCss"]:
-        inject_autofit_css(args.html, report["autofitCss"])
+    original = target.read_bytes() if args.autofit and args.write else None
+    report = asyncio.run(inspect_deck(target, autofit=args.autofit, chrome=chrome))
+    if original is not None and report["autofitCss"]:
+        try:
+            report = asyncio.run(write_verified_autofit(target, original, report, chrome))
+        except (OSError, RuntimeError) as exc:
+            ap.error(str(exc))
 
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
@@ -476,6 +536,8 @@ def main(argv: list[str] | None = None) -> int:
         f"{'✓' if report['status'] == 'pass' else '✗'} autofit_check: {report['slideCount']} slides, "
         f"{report['errorCount']} errors, {report['warningCount']} warnings"
     )
+    if report.get("writeError"):
+        print(f"  {report['writeError']}")
     for s in report["slides"]:
         if s["issues"] or s["autofitApplied"]:
             tag = f" [autofit:{s['autofitApplied']}]" if s["autofitApplied"] else ""

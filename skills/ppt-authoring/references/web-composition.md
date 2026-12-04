@@ -26,7 +26,7 @@
 </section>
 ```
 
-- `class` 精确写 `slide`，页码从 1 连续；视觉类加在页内容器上。`data-title` 供播放器识别页面。
+- 在页根 `section` 上包含 `slide` 类。可以加项目视觉类，例如 `class="slide cover"`。页码从 1 连续，`data-title` 供播放器识别页面。
 - **页面根用 `.deck-page`**：容量、页脚侵入、区域越界这些检查只对 `.deck-page` 生效。
   自绘页面根（例如 `.pg`）不会被静默重排，但也拿不到这些检查——`web_check` 会报
   `no-capacity-contract` 提示你；此时必须逐页看截图确认没有溢出，或改回 `.deck-page`。
@@ -65,15 +65,14 @@
 
 ## 配图与素材接入
 
-完整新稿执行 [素材流程](images.md)：实际交付 `image-plan.json`、`image-brief.md` 与已接好的图位；
-位图由用户按 brief 生成或提供，作者不调用生图工具、不下载素材站图片。
-不能把“用户会出图”当成省略 brief 的理由。
+需要用户生成或提供位图时，执行 [素材流程](images.md)：交付 `image-plan.json`、`image-brief.md` 与已接好的图位。
+用原生图形、数据图或排印表达的稿件可以直接编译。
 将 HTML 的 `img src` 接到约定路径，按设计设置尺寸、裁切与叠层。留出真实图位和“待素材”状态，
 不能改为纯文字后把本页宣称为设计完成。用户生成的功能配图需核实结构；生成图片不能证明数据或系统事实。
 
 ## 动效与交互
 
-内置入场使用 `data-reveal="fade|rise|wipe"`：透明度、轻移、横向揭示；这是工具能力列表，
+内置入场使用 `data-reveal="fade|rise|wipe|curtain|scale-blur"`；这是工具能力列表，
 不限制项目实现其他动效。无动效页面也可正常编译。
 `data-at` 与 `data-duration` 单位为秒，默认 0 / 0.6；该页默认 enter=0.9、hold=3。
 每个 reveal 必须在 `data-enter` 内结束，编译器会拒绝非有限时间、负数或未能完成的入场。
@@ -94,35 +93,37 @@ CSS 动画与任意自定义脚本不自动具备可复现性；需要扩展时�
 普通打开即演示，方向键或 PageUp / PageDown 翻页、R 重播、F 全屏。没有常驻控制栏，也不为控件预留底部空间；
 翻页状态由屏幕阅读器播报。输入框和页面交互元素保留自己的按键行为。
 `?scroll` 显示所有页完成态。导出用 `window.__deck.seek(t)`，它会切到无控件取帧态。
-本播放器没有结构化路线的讲稿面板或独立讲者窗口；不能把两条路线的快捷键混用。
+自由 HTML 用 `P` 打开独立讲者窗口，`O` 打开缩略图总览，`L` 切换激光笔。
+每页讲稿放在 `<aside class="notes">`。
 
 ## 编译、预览与导出
 
 以下路径相对 skill；在项目目录编写源文件再编译：
 
 ```bash
-python3 scripts/web_deck.py /path/to/source.html -o /path/to/deck.html --image-plan /path/to/image-plan.json
-python3 scripts/web_check.py /path/to/deck.html --json /path/to/draft.check.json
-# 素材回填后：
-python3 scripts/web_deck.py /path/to/source.html -o /path/to/deck.html --image-plan /path/to/image-plan.json --check
-python3 scripts/shots.py /path/to/deck.html --out-dir /path/to/pages --count N
-python3 scripts/pdf.py /path/to/deck.html -o /path/to/deck.pdf
-python3 scripts/pptx_native.py --png-dir /path/to/pages -o /path/to/deck.pptx
-python3 scripts/animate.py /path/to/deck.html -o /path/to/deck.mp4
+python3 scripts/web_deck.py /path/to/source.html -o /path/to/deck.html --theme-json /path/to/direction.json
+python3 scripts/autofit_check.py /path/to/deck.html --autofit --write --json /path/to/autofit.json
+python3 scripts/web_check.py /path/to/deck.html --json /path/to/deck.check.json
 ```
 
-完整新稿使用 `--image-plan`，编译前验证当前配图 Markdown 与源文件图位，任一缺失不写出新产物；
+从选样板导出的 `direction.json` 给 `--theme-json`，编译器内嵌其 CSS 自定义属性。源文件用
+`var(--accent)`、`var(--bg)` 等消费这些值。颜色和字体之外的构图、字阶、图形和素材仍由源文件实现。
+没有选样主题时省略参数，多个候选先选成单个方向。PPTX 导出传同一主题文件。见 [交付格式与验收](delivery-formats.md)。
+
+有待回填的位图计划时使用 `--image-plan`，编译前验证当前配图 Markdown 与源文件图位；
 文档默认位于计划旁的 `image-brief.md`，另存版本可用 `--image-brief briefs/v2.md`（相对计划目录）。
-它允许图片待回填，但不等于资源、几何或美感通过；图位里残留“待配图”等可见文字会阻塞编译。缺图时不能据此交付最终 PDF。局部改稿或用户明确要求纯文字可省略。
+编译允许待回填图片。可见占位文字会报错。含必要缺图的导出标为待回填稿。
 待配图阶段也运行独立检查：资源失败仍会返回 1，但逐页几何继续测量。按 [待配图测量](layout-technology.md#待配图也要测量)
 区分已登记的缺图与实际布局错误，不延后处理文字溢出，也不抹去缺图记录。
 
 项目明确禁 SVG 时，在编译命令加入 `--raster-only`；通用流程不默认启用这项素材策略。
-原生可编辑 PPTX 不支持本路线的任意 DOM/CSS；需要可编辑交付时重新选择结构化路线。
+可编辑 PPTX 走 `pptx_hybrid.py`，支持的 DOM 对象变成原生对象，其它视觉留在底图。已有 spec 沿用自己的导出器。
+Auto-Fit 在 15% 以内试排，写回时先在新浏览器重开候选文件验收。需要长期保留的结构调整写回源 CSS；
+重新编译后对新的 `deck.html` 再跑检查。
 编译成功只证明 HTML 页序、结构和入场时间合同有效，**不证明布局或设计合格**。
 每次编译还打印源文件的 `img`、内联 SVG 与 reveal 数量；`--check` 报告保留逐页 `sourceCoverage`。
 这只清点作者标记，不把注入的播放器当作动效，不检测 CSS 背景、动态图片或自定义动画，
-也不证明图像存在或可见。底层编译器兼容用户明确要求的纯文字稿和局部编辑，完整新稿仍须完成配图规划与交接（`image-brief.md`）；不能把数量当美感分。
+也不证明图像存在或可见。资源、实际构图与最终格式仍需回读。
 `--check` 另做 Chrome 实测并保存同目录 `<产物名>.check.json`；上面的独立检查命令用于已有产物，
 没有修改时不必重复跑两遍。检查等待字体、图片和图表就绪，逐页 seek 完成态，读取文本 Range
 与裁切容器，并短时复测几何是否稳定。

@@ -16,6 +16,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -191,12 +192,13 @@ def validate_pptx(pptx_path: Path) -> dict[str, Any]:
 
 
 def _load_theme_tokens(path: Path) -> dict[str, str]:
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if "tokens" in data and isinstance(data["tokens"], dict):
-        return data["tokens"]
-    if "directions" in data and data["directions"]:
-        return data["directions"][0].get("tokens", {})
-    return data if isinstance(data, dict) else {}
+    spec = importlib.util.spec_from_file_location(
+        "_pptx_taste_deal", Path(__file__).with_name("taste_deal.py"))
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load taste_deal.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.load_theme_tokens(path)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -209,7 +211,10 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     if args.clean or args.theme_json:
-        tokens = _load_theme_tokens(args.theme_json) if args.theme_json else None
+        try:
+            tokens = _load_theme_tokens(args.theme_json) if args.theme_json else None
+        except (OSError, ValueError) as exc:
+            ap.error(str(exc))
         clean_and_apply_theme(args.pptx, tokens)
 
     report = validate_pptx(args.pptx)

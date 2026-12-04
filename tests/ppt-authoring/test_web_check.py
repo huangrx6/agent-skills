@@ -236,6 +236,17 @@ class TestWebCheckBrowser(unittest.TestCase):
         self.assertIn("text-outside-slide", self.codes(report, 2))
         self.assertEqual(report["pages"][2]["exemptions"], [])
 
+    def test_display_numeral_font_padding_does_not_hide_real_overlap(self):
+        number = '<p style="margin:0;font:144px/.82 Arial,sans-serif">72</p>'
+        label = '<p style="margin:0;font:16px/1 Arial,sans-serif">Window</p>'
+        report = self.inspect([
+            '<div style="position:absolute;left:100px;top:130px">' + label + number + '</div>',
+            '<div style="position:absolute;left:100px;top:130px">' + number +
+            '<p style="position:absolute;left:0;top:40px;font:30px/1 Arial">Window</p></div>',
+        ])
+        self.assertNotIn("text-overlap", self.codes(report))
+        self.assertIn("text-overlap", self.codes(report, 1))
+
     def test_parent_text_and_child_block_overlap_is_not_skipped(self):
         report = self.inspect([
             '<div style="position:absolute;left:100px;top:100px;font:32px Arial">Parent text'

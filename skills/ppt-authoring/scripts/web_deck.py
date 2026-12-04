@@ -24,6 +24,16 @@ VOID = frozenset("area base br col embed hr img input link meta param source tra
 MARKER = 'name="deck-web-runtime"'
 
 
+def load_sibling(name: str):
+    spec = importlib.util.spec_from_file_location(
+        f"_deck_{name}", Path(__file__).with_name(f"{name}.py"))
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Cannot load {name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class SourceError(ValueError):
     """The authored HTML does not meet the small presentation contract."""
 
@@ -127,8 +137,8 @@ class SourceParser(HTMLParser):
                 raise SourceError("Close <head> before opening <body>")
         is_slide = "slide" in (data.get("class") or "").split()
         if is_slide:
-            if tag != "section" or data.get("class") != "slide":
-                raise SourceError('Slides must be <section class="slide">; style with IDs or data attributes')
+            if tag != "section":
+                raise SourceError('Slide class belongs on a <section>')
             if self.stack != ["html", "body"]:
                 raise SourceError("Slide sections must be direct children of <body>")
             index = len(self.timeline) + 1
@@ -147,7 +157,7 @@ class SourceParser(HTMLParser):
             self.coverage.append({"slide": index, "title": data["data-title"],
                                   "images": 0, "inlineSvg": 0, "reveals": 0})
             # Canonicalize the slide opener while preserving authored attributes.
-            canonical = '<section class="slide"' + "".join(
+            canonical = f'<section class="{html.escape(data["class"], quote=True)}"' + "".join(
                 f' {name}' + (f'="{html.escape(value, quote=True)}"' if value is not None else "")
                 for name, value in attrs if name != "class") + ">"
             pos = self.source_offset()
@@ -208,7 +218,7 @@ class SourceParser(HTMLParser):
             raise SourceError("The source has no slide sections")
 
 
-def compile_html(source: str, *, raster_only=False) -> str:
+def compile_html(source: str, *, raster_only=False, theme_json: Path | None = None) -> str:
     """Compile slides; raster_only rejects explicit SVG, not asset provenance.
 
     Generated-image provenance needs the image plan, prompts and human review.
@@ -222,6 +232,13 @@ def compile_html(source: str, *, raster_only=False) -> str:
     timeline = json.dumps(parser.timeline, separators=(",", ":"), allow_nan=False)
     head = f'\n<meta {MARKER} content="1">\n<style id="__deck_web_base">\n{css}\n</style>\n'
     head += f'<style id="__deck_web_layouts">\n{layouts}\n</style>\n'
+    if theme_json is not None:
+        tokens = load_sibling("taste_deal").load_theme_tokens(theme_json)
+        declarations = "\n".join(f"  {key}: {value};" for key, value in tokens.items())
+        theme_css = f":root {{\n{declarations}\n}}"
+        if raster_only:
+            check_raster_css(theme_css)
+        head += f'<style id="__deck_web_theme">\n{theme_css}\n</style>\n'
     if raster_only:
         head += '<meta name="deck-media-policy" content="generated-raster">\n'
     boot = ("\n<script>window.__deck_timeline=" + timeline + ";</script>\n"
@@ -233,14 +250,14 @@ def compile_html(source: str, *, raster_only=False) -> str:
     return source
 
 
-def compile_file(source: Path, output: Path, *, raster_only=False) -> dict:
+def compile_file(source: Path, output: Path, *, raster_only=False, theme_json: Path | None = None) -> dict:
     source, output = source.resolve(), output.resolve()
     if source == output:
         raise SourceError("Source and output must be different files")
     if source.parent != output.parent:
         raise SourceError("Keep source and output in the same directory to preserve relative asset URLs")
     authored = source.read_text(encoding="utf-8")
-    rendered = compile_html(authored, raster_only=raster_only)
+    rendered = compile_html(authored, raster_only=raster_only, theme_json=theme_json)
     coverage = source_coverage(authored)
     output.write_text(rendered, encoding="utf-8")
     return coverage
@@ -262,6 +279,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("-o", "--out", required=True, type=Path)
+    parser.add_argument("--theme-json", type=Path, help="Embed the selected direction's CSS custom properties")
     parser.add_argument("--raster-only", action="store_true",
                         help="Reject explicit SVG media; use --check for rendered resources and verify project-required image provenance separately")
     parser.add_argument("--check", action="store_true",
@@ -275,12 +293,7 @@ def main(argv=None):
         parser.error("--image-brief requires --image-plan")
     try:
         if args.image_plan:
-            module_spec = importlib.util.spec_from_file_location(
-                "_deck_image_handoff", Path(__file__).with_name("image_handoff.py"))
-            if module_spec is None or module_spec.loader is None:
-                raise RuntimeError("加载不了 image_handoff.py")
-            handoff = importlib.util.module_from_spec(module_spec)
-            module_spec.loader.exec_module(handoff)
+            handoff = load_sibling("image_handoff")
             try:
                 plan = handoff.load_plan(args.image_plan)
                 protected = [plan["path"], handoff.safe_path(plan["root"], args.image_brief or "image-brief.md")]
@@ -315,19 +328,17 @@ def main(argv=None):
                 for path in protected
             ):
                 raise SourceError("The generated check report would overwrite a source or output file")
-        coverage = compile_file(args.source, args.out, raster_only=args.raster_only)
+        if args.theme_json and any(path.resolve() == args.theme_json.resolve() for path in
+                                   [args.out] + ([report_path] if args.check else [])):
+            raise SourceError("Output/report would overwrite the selected theme JSON")
+        coverage = compile_file(args.source, args.out, raster_only=args.raster_only, theme_json=args.theme_json)
         totals = coverage["totals"]
         print(f"Source coverage: {totals['images']} img slots, {totals['inlineSvg']} inline SVG, "
               f"{totals['reveals']} reveal targets")
         print("Design review: confirm imagery/prompt handoff and intended playback separately; "
               "player controls and layout pass do not verify them.")
         if args.check:
-            module_spec = importlib.util.spec_from_file_location(
-                "_deck_web_check", Path(__file__).with_name("web_check.py"))
-            if module_spec is None or module_spec.loader is None:
-                raise RuntimeError("加载不了 web_check.py")
-            checker = importlib.util.module_from_spec(module_spec)
-            module_spec.loader.exec_module(checker)
+            checker = load_sibling("web_check")
             report = checker.inspect(args.out)
             report["sourceCoverage"] = coverage
             report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -336,7 +347,7 @@ def main(argv=None):
             print(f"Layout: {summary['status']} — {summary['errors']} errors, "
                   f"{summary['warnings']} warnings, {summary['review']} review — {report_path.resolve()}")
             return checker.exit_code(report)
-    except (SourceError, OSError, RuntimeError) as exc:
+    except (ValueError, OSError, RuntimeError) as exc:
         parser.exit(1, f"✗ {exc}\n")
     print(f"✓ {args.out.resolve()}")
     return 0

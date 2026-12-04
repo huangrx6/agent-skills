@@ -6,8 +6,8 @@
 
 ## 核心能力（v3 升级）
 
-1. **单页多方案视觉选样板（`style_board.py`）+ 五维正交风格库（`taste_deal.py`）**：空白方向用用户真实标题 + 1 块内容一次生成 2–3 套风格并排 PNG 看图定调；支持 5 维自由组合、24 套跨行业种子、`.ppt-history.json` 防撞脸与 `--brand "#HEX"` 自动对比度推导。
-2. **防返工排版闭环**：写前 `slot_budget.py` 中英加权槽位预算 → 12×8 CSS Grid 语义排版 → `autofit_check.py` Chrome 单会话检测与 ≤15% 无损 Auto-Fit 收敛阶梯。
+1. **先确认主题与配色，再做样页对照**：用真实内容制作同一视觉方向下的多个 HTML 版本。以构图、图文关系、排印或动效的差异供用户选择，确认版本后制作整套。
+2. **排版与回读**：用 `slot_budget.py` 估算容量，在 HTML 实测轻度溢出。Auto-Fit 写回后用 `web_delivery.py review` 收集截图、布局检查和设计信号。正式交付前用 `release` 核对复核证据和本地资源是否仍对应当前稿件。
 3. **四层连贯动效引擎（`web-runtime.js`）**：跨页 FLIP Magic Move（`data-morph`）、页内渐进讲解/聚光灯/镜头推近（`data-step` / `data-focus-group` / `data-camera`）、语义数据动效（`data-draw` / `data-grow` / `data-count-to`）与统一 Keynote `expo-out` 曲线，全部由纯函数 `seek(t)` 驱动。
 4. **混合高保真可编辑 PPTX + OOXML 守卫**：`pptx_hybrid.py` 提取 DOM 精准文本框并抓取 2× 无字纯净底图，叠加原生可编辑文本框与 PowerPoint Morph（`!!actor-*` + `<p159:morph>`），再经 `pptx_validate.py`（ZIP 目录清理 + `theme1.xml` 回写 + OOXML 结构验真）与 `soffice_safe.py` 安全视觉验收。
 
@@ -22,20 +22,26 @@ python3 skills/ppt-authoring/scripts/browser.py --doctor
 
 ## 快速上手
 
+新稿按 [确认与选样](references/style-evidence.md) 先确认视觉主题和配色，再做多个同风格的 [HTML 放映样页](SKILL.md#先做好-html-放映版)，选定后扩展并交付。已有 spec、存量 PPTX 和官方 PPTX 模板按 [制作入口](SKILL.md#按现有输入选路线) 处理。
+
 ```bash
-# 1. 生成单页三方案视觉选样板
-python3 skills/ppt-authoring/scripts/style_board.py \
-  --title "AI Agent 工程架构演进" --subtitle "2026 Q3 复盘" \
-  --out style-board.html --png style-board.png --json direction.json
+# 1. 用户确认主题和配色后，对每个同风格候选运行
+python3 skills/ppt-authoring/scripts/web_deck.py preview/A/source.html -o preview/A/deck.html
+python3 skills/ppt-authoring/scripts/web_delivery.py review preview/A/deck.html --pilot --out-dir preview/A/checks
 
-# 2. 编译 HTML 并执行单会话 Auto-Fit 检查
-python3 skills/ppt-authoring/scripts/web_deck.py source.html -o deck.html
+# 2. 用户选定具体样页后扩到全稿
+python3 skills/ppt-authoring/scripts/web_deck.py source.html -o deck.html --theme-json direction.json
 python3 skills/ppt-authoring/scripts/autofit_check.py deck.html --autofit --write
+python3 skills/ppt-authoring/scripts/web_delivery.py review deck.html --out-dir checks --theme-json direction.json
 
-# 3. 导出原生可编辑 PPTX 并转图验真
-python3 skills/ppt-authoring/scripts/pptx_hybrid.py deck.html -o deck.pptx --theme-json direction.json
+# 3. 查看实际放映和复核截图，使用工具输出的报告路径和 ID
+python3 skills/ppt-authoring/scripts/web_delivery.py release deck.html \
+  --report checks/review-REVIEW_ID/review.json --reviewed REVIEW_ID \
+  --review-note "关键页在目标尺寸下已复看，表格和标签可读" --pptx deck.pptx
 python3 skills/ppt-authoring/scripts/soffice_safe.py deck.pptx --out-pdf qa.pdf --png-dir qa-pages
 ```
+
+样页、试导、素材回填和其他格式见 [交付格式与验收](references/delivery-formats.md)。
 
 ## 维护与借鉴
 

@@ -188,10 +188,23 @@ class TestWebCompiler(unittest.TestCase):
 
     def test_rejects_nonconsecutive_or_nested_slides(self):
         for text in (source().replace('data-slide="2"', 'data-slide="3"'),
-                     source().replace('<body>', '<body><main>').replace('</body>', '</main></body>'),
-                     source().replace('class="slide"', 'class="slide hero"', 1)):
+                     source().replace('<body>', '<body><main>').replace('</body>', '</main></body>')):
             with self.subTest(text=text[-180:]), self.assertRaises(web_deck.SourceError):
                 web_deck.compile_html(text)
+
+    def test_keeps_authored_slide_classes(self):
+        authored = source().replace('class="slide"', "class='slide hero'", 1)
+        result = web_deck.compile_html(authored)
+        self.assertIn('<section class="slide hero" data-slide="1"', result)
+        self.assertEqual(web_deck.source_coverage(authored)["pages"][0]["slide"], 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            source_path = Path(tmp) / "source.html"
+            deck_path = Path(tmp) / "deck.html"
+            source_path.write_text(authored, encoding="utf-8")
+            deck_path.write_text(result, encoding="utf-8")
+            checker = web_deck.load_sibling("build_verify")
+            self.assertEqual(checker.scan(source_path), {1: "text", 2: "text"})
+            self.assertEqual(checker.scan(deck_path), checker.scan(source_path))
 
     def test_rejects_missing_title_duplicate_attributes_and_broken_html(self):
         for text in (source().replace('data-title="第一张"', 'data-title=" "'),

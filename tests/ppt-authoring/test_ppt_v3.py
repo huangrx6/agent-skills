@@ -8,6 +8,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "skills/ppt-authoring/scripts"
@@ -200,6 +201,33 @@ class TestStyleBoardAndPipeline(unittest.TestCase):
             self.assertTrue(out_png.is_file() and out_png.stat().st_size > 10_000)
             data = json.loads(out_json.read_text(encoding="utf-8"))
             self.assertEqual(len(data["directions"]), 3)
+            self.assertNotIn("+42%", out_html.read_text(encoding="utf-8"))
+            self.assertNotIn("关键论据与结构化洞察", out_html.read_text(encoding="utf-8"))
+
+    def test_written_autofit_survives_fresh_browser_on_multiple_slides(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            deck = Path(tmp) / "deck.html"
+            report_path = Path(tmp) / "autofit.json"
+            slides = "".join(
+                f'<section class="slide" data-slide="{page}" data-title="第 {page} 页">'
+                f'<div class="probe-card" style="top:{top}px"><div>布局验证</div></div></section>'
+                for page, top in enumerate((790, 790, 700), start=1)
+            )
+            source = f"""<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>Auto-Fit</title>
+<style>.probe-card {{position:absolute; left:100px; padding:30px;}}
+.probe-card > div {{height:60px; font-size:24px; line-height:30px;}}</style></head>
+<body>{slides}</body></html>"""
+            deck.write_text(web_deck.compile_html(source), encoding="utf-8")
+            self.assertEqual(autofit_check.main([str(deck)]), 1)
+            args = [str(deck), "--autofit", "--write", "--json", str(report_path)]
+            self.assertEqual(autofit_check.main(args), 0)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual([item["autofitApplied"] for item in report["slides"]],
+                             ["tighten-pad", "tighten-pad", None])
+            written = deck.read_bytes()
+            self.assertEqual(autofit_check.main([str(deck)]), 0)
+            self.assertEqual(autofit_check.main(args), 0)
+            self.assertEqual(deck.read_bytes(), written)
 
     def test_compile_autofit_and_hybrid_pptx_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -207,9 +235,24 @@ class TestStyleBoardAndPipeline(unittest.TestCase):
             deck = Path(tmp) / "deck.html"
             pptx_out = Path(tmp) / "deck.pptx"
             theme_json = Path(tmp) / "direction.json"
+            options = Path(tmp) / "style-options.json"
+            dirs = [taste_deal.deal_directions(seed_id=seed)[0]
+                    for seed in ("swiss-boardroom", "editorial-paper")]
+            self.assertNotEqual(dirs[0]["tokens"]["--accent"], dirs[1]["tokens"]["--accent"])
+            options.write_text(json.dumps({"directions": dirs}, ensure_ascii=False), encoding="utf-8")
+            self.assertEqual(style_board.main([
+                "--select", "B", "--from-json", str(options), "--json", str(theme_json),
+            ]), 0)
+            self.assertEqual(json.loads(theme_json.read_text(encoding="utf-8"))["id"], dirs[1]["id"])
 
             src.write_text(SAMPLE_V3_HTML, encoding="utf-8")
-            compiled = web_deck.compile_html(SAMPLE_V3_HTML)
+            with self.assertRaisesRegex(ValueError, "needs one selected direction"):
+                web_deck.compile_html(SAMPLE_V3_HTML, theme_json=options)
+            with self.assertRaises(SystemExit):
+                pptx_hybrid.main([str(src), "-o", str(pptx_out), "--theme-json", str(options)])
+            self.assertFalse(pptx_out.exists())
+            compiled = web_deck.compile_html(SAMPLE_V3_HTML, theme_json=theme_json)
+            self.assertIn(f"--accent: {dirs[1]['tokens']['--accent']};", compiled)
             self.assertIn("expoOut", compiled)
             self.assertIn("paintMorph", compiled)
             self.assertIn("paintSteps", compiled)
@@ -220,8 +263,6 @@ class TestStyleBoardAndPipeline(unittest.TestCase):
             self.assertEqual(rc_af, 0)
 
             # 2. Hybrid editable PPTX with theme1.xml writeback + Morph XML
-            dirs = taste_deal.deal_directions(seed_id="editorial-paper")
-            theme_json.write_text(json.dumps({"directions": dirs}, ensure_ascii=False), encoding="utf-8")
             rc_hx = pptx_hybrid.main([str(deck), "-o", str(pptx_out), "--theme-json", str(theme_json)])
             self.assertEqual(rc_hx, 0)
             self.assertTrue(pptx_out.is_file())
@@ -232,6 +273,9 @@ class TestStyleBoardAndPipeline(unittest.TestCase):
             self.assertEqual(val["slideCount"], 2)
             with zipfile.ZipFile(pptx_out, "r") as zf:
                 self.assertEqual([i.filename for i in zf.infolist() if i.is_dir()], [])
+                accent = ElementTree.fromstring(zf.read("ppt/theme/theme1.xml")).find(
+                    ".//a:accent1/a:srgbClr", {"a": pptx_validate.A_NS})
+                self.assertEqual(accent.attrib["val"], dirs[1]["tokens"]["--accent"].lstrip("#").upper())
                 s2_xml = zf.read("ppt/slides/slide2.xml").decode("utf-8")
                 self.assertIn("morph", s2_xml)
                 self.assertIn("!!actor-hero-title", s2_xml)
@@ -243,12 +287,13 @@ SAMPLE_RICH_HTML = """<!doctype html>
 <meta charset="utf-8">
 <title>Native Elements Deck</title>
 <style>
-  body { margin: 0; font-family: "PingFang SC", sans-serif; }
+  body { margin: 0; font-family: Arial, "PingFang SC", sans-serif; }
   section.slide { width: 1600px; height: 900px; padding: 64px; box-sizing: border-box; background: #FFFFFF; color: #141923; display: flex; flex-direction: column; gap: 24px; }
   h1 { margin: 0; font-size: 38px; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; flex: 1; }
   table { width: 100%; border-collapse: collapse; font-size: 18px; }
   th { background: #EBF5FB; color: #0F2744; padding: 12px; text-align: left; border-bottom: 2px solid #0085CC; }
+  tbody th { background: transparent; }
   td { padding: 12px; border-bottom: 1px solid #D9E4F0; }
   .chart-box { width: 100%; height: 420px; background: #F8FAFC; }
 </style>
@@ -260,7 +305,7 @@ SAMPLE_RICH_HTML = """<!doctype html>
     <table>
       <thead><tr><th>区域</th><th>算力规模</th><th>达成率</th></tr></thead>
       <tbody>
-        <tr><td>华东节点</td><td>12.4 EFLOPS</td><td>104%</td></tr>
+        <tr><th scope="row">华东节点</th><td>12.4 EFLOPS</td><td><span>104%</span><span style="margin-left:7px">99%</span></td></tr>
         <tr><td>华南节点</td><td>9.8 EFLOPS</td><td>101%</td></tr>
       </tbody>
     </table>
@@ -303,9 +348,20 @@ class TestEnterpriseNativeAndTools(unittest.TestCase):
             charts = [sh for sh in s1.shapes if sh.has_chart]
             self.assertEqual(len(tables), 1)
             self.assertEqual(tables[0].table.cell(1, 0).text, "华东节点")
+            from pptx.enum.dml import MSO_FILL_TYPE
+            self.assertEqual(tables[0].table.cell(1, 0).fill.type, MSO_FILL_TYPE.BACKGROUND)
+            self.assertEqual(str(tables[0].table.cell(0, 0).fill.fore_color.rgb), "EBF5FB")
+            self.assertEqual(tables[0].table.cell(1, 2).text, "104% 99%")
             self.assertEqual(len(charts), 1)
             self.assertEqual(len(charts[0].chart.series), 2)
             self.assertIn("Excel 数据表", s1.notes_slide.notes_text_frame.text)
+            with zipfile.ZipFile(pptx_out, "r") as archive:
+                ns = {"a": pptx_validate.A_NS}
+                xml = ElementTree.fromstring(archive.read("ppt/slides/slide1.xml"))
+                runs = {run.findtext("a:t", namespaces=ns): run for run in xml.findall(".//a:r", ns)}
+                for content in ("华东节点", "原生图表与表格导出后可直接在 PowerPoint 中编辑数据"):
+                    self.assertEqual(runs[content].find("a:rPr/a:latin", ns).get("typeface"), "Arial")
+                    self.assertEqual(runs[content].find("a:rPr/a:ea", ns).get("typeface"), "PingFang SC")
 
     def test_pptx_inject_and_patch_roundtrip(self) -> None:
         from pptx import Presentation

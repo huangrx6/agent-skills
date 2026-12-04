@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
@@ -44,6 +45,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 
@@ -355,8 +357,39 @@ window.__webCheckCollect = function(slide, options) {
   }
   // Distinct semantic blocks only: inline emphasis in one paragraph stays one
   // object; a parent's direct text can still collide with a child paragraph.
-  // Range boxes include font ascenders and
-  // descenders, so shallow touching remains below the review threshold.
+  // For plain display numerals, discard vertical font padding when Canvas and
+  // Range agree on the font box. Keep Range geometry for clipping, transforms,
+  // mixed text, decorated type and browsers without matching font metrics.
+  let digitCanvas;
+  const digitBounds=new Map();
+  function overlapRect(run,rect){
+    if(digitBounds.has(run))return digitBounds.get(run);
+    let bounds=rect;
+    if(run.rects.length===1 && run.fontSize>=64 && /^\d+$/.test(run.text) && !(run.el instanceof SVGElement)){
+      const style=getComputedStyle(run.el);
+      let plain=style.writingMode==='horizontal-tb' && style.fontVariantNumeric==='normal' &&
+        style.textShadow==='none' && style.textDecorationLine==='none' && parseFloat(style.webkitTextStrokeWidth||'0')===0;
+      for(let el=run.el;plain&&el;el=el.parentElement){
+        const css=getComputedStyle(el),m=new DOMMatrix(css.transform==='none'?undefined:css.transform);
+        plain=m.is2D&&m.a===1&&m.d===1&&m.b===0&&m.c===0&&css.rotate==='none'&&css.scale==='none'&&css.filter==='none';
+        if(el===slide)break;
+      }
+      if(plain){
+        digitCanvas??=document.createElement('canvas').getContext('2d');
+        if(digitCanvas){
+          digitCanvas.font=style.fontStyle+' '+style.fontWeight+' '+style.fontSize+' '+style.fontFamily;
+          const {fontBoundingBoxAscent:ascent,fontBoundingBoxDescent:descent,actualBoundingBoxAscent:inkUp,actualBoundingBoxDescent:inkDown}=digitCanvas.measureText(run.text);
+          if(Math.abs(rect.height-ascent-descent)<=2 && inkUp+inkDown>0){
+            const baseline=rect.top+ascent;
+            const top=Math.max(rect.top,baseline-inkUp-3),bottom=Math.min(rect.bottom,baseline+inkDown+3);
+            if(bottom>top)bounds={top,bottom};
+          }
+        }
+      }
+    }
+    if(run.rects.length===1)digitBounds.set(run,bounds);
+    return bounds;
+  }
   const intersections=new Map();
   for(let i=0;i<runs.length;i++) for(let j=i+1;j<runs.length;j++){
     const a=runs[i],b=runs[j];
@@ -365,6 +398,8 @@ window.__webCheckCollect = function(slide, options) {
     for(const ar of a.rects) for(const br of b.rects){
       const w=Math.min(ar.right,br.right)-Math.max(ar.left,br.left),h=Math.min(ar.bottom,br.bottom)-Math.max(ar.top,br.top);
       if(w<=3||h<=2||h/Math.min(ar.height,br.height)<.18||w*h<40) continue;
+      const ad=overlapRect(a,ar),bd=overlapRect(b,br);
+      if(Math.min(ad.bottom,bd.bottom)<=Math.max(ad.top,bd.top)) continue;
       const previous=intersections.get(key);
       if(!previous||w*h>previous.area) intersections.set(key,{a,b,w,h,area:w*h,ratio:w*h/Math.min(ar.width*ar.height,br.width*br.height)});
     }
@@ -524,7 +559,8 @@ window.__webCheckCollect = function(slide, options) {
 
 
 async def _inspect(path: Path, *, chrome: str, timeout: float, stability_ms: int,
-                   min_font: float | None, tolerance: float) -> dict:
+                   min_font: float | None, tolerance: float,
+                   screenshot_dir: Path | None = None) -> dict:
     connect = _connect()
     report = {"file": str(path), "coordinateSpace": "CSS pixels at 1600×900", "pages": [],
               "issues": [], "scope": "completed export frames; DOM text and image geometry"}
@@ -556,6 +592,8 @@ async def _inspect(path: Path, *, chrome: str, timeout: float, stability_ms: int
             async with connect(target, max_size=None, open_timeout=timeout) as ws:
                 sequence = 0
                 requests = {}
+                local_files = {}
+                remote_hosts = set()
 
                 async def command(method, params=None):
                     nonlocal sequence
@@ -567,7 +605,16 @@ async def _inspect(path: Path, *, chrome: str, timeout: float, stability_ms: int
                             message = json.loads(await ws.recv())
                             event, data = message.get("method"), message.get("params", {})
                             if event == "Network.requestWillBeSent":
-                                requests[data["requestId"]] = {"url": data["request"]["url"], "type": data.get("type")}
+                                url = data["request"]["url"]
+                                requests[data["requestId"]] = {"url": url, "type": data.get("type")}
+                                if screenshot_dir is not None:
+                                    parsed = urlsplit(url)
+                                    if parsed.scheme == "file":
+                                        resource = Path(urllib.request.url2pathname(parsed.path))
+                                        if resource not in local_files:
+                                            local_files[resource] = resource_digest(resource)
+                                    elif parsed.scheme in ("http", "https") and parsed.hostname:
+                                        remote_hosts.add(parsed.hostname)
                             elif event == "Network.loadingFailed":
                                 request = requests.get(data["requestId"], {})
                                 report["issues"].append({"code": "resource-failed", "severity": "error", "message": data.get("errorText"), **request})
@@ -645,6 +692,13 @@ async def _inspect(path: Path, *, chrome: str, timeout: float, stability_ms: int
                       delete first.signatures;return first;
                     })()""".replace("TIME", json.dumps(when)).replace("INDEX", str(index)).replace("OPTIONS", options).replace("DURATION", str(stability_ms)).replace("TOLERANCE", str(tolerance))
                     report["pages"].append(await evaluate(expression))
+                    if screenshot_dir is not None:
+                        screenshot = await command("Page.captureScreenshot", {"format": "png"})
+                        (screenshot_dir / f"page-{index + 1:02d}.png").write_bytes(
+                            base64.b64decode(screenshot["data"]))
+                if screenshot_dir is not None:
+                    report["localResources"] = {str(file): digest for file, digest in sorted(local_files.items())}
+                    report["remoteHosts"] = sorted(remote_hosts)
         finally:
             proc.terminate()
             try:
@@ -677,8 +731,16 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def resource_digest(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
 def inspect(html: str | Path, *, chrome: str | None = None, timeout: float = 30,
-            stability_ms: int = 350, min_font: float | None = None, tolerance: float = 1) -> dict:
+            stability_ms: int = 350, min_font: float | None = None, tolerance: float = 1,
+            screenshot_dir: Path | None = None) -> dict:
     path = Path(html).resolve()
     if not path.is_file():
         raise ValueError(f"HTML file does not exist: {path}")
@@ -692,7 +754,8 @@ def inspect(html: str | Path, *, chrome: str | None = None, timeout: float = 30,
     initial_sha = hashlib.sha256(initial_bytes).hexdigest()
     try:
         binary = browser.find_chrome(chrome)
-        report = asyncio.run(_inspect(path, chrome=binary, timeout=timeout, stability_ms=stability_ms, min_font=min_font, tolerance=tolerance))
+        report = asyncio.run(_inspect(path, chrome=binary, timeout=timeout, stability_ms=stability_ms,
+                                      min_font=min_font, tolerance=tolerance, screenshot_dir=screenshot_dir))
     except (RuntimeError, ValueError, OSError, TimeoutError, asyncio.TimeoutError) as exc:
         report = {"file": str(path), "pages": [], "issues": [{"code": "inspection-failed", "severity": "error", "message": str(exc)}]}
     # Another author may be rebuilding this same path while Chrome reads it.
@@ -708,6 +771,10 @@ def inspect(html: str | Path, *, chrome: str | None = None, timeout: float = 30,
                                      "message": "Input HTML changed during inspection; rerun against a stable artifact",
                                      "observedHtmlSha256": hashlib.sha256(final_bytes).hexdigest()})
     report.update(capturedAt=captured_at, checkedAt=_utc_now(), htmlSha256=initial_sha)
+    for file, digest in report.get("localResources", {}).items():
+        if not digest or resource_digest(Path(file)) != digest:
+            report["issues"].append({"code": "resource-changed", "severity": "error",
+                                     "message": f"Local resource became unreadable or changed during capture: {file}"})
     return summarize(report)
 
 

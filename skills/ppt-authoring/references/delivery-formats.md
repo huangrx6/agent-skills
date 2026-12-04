@@ -1,134 +1,67 @@
 # 交付格式与验收
 
-HTML 是演示与导出的基准，按用户用途选择交付格式；用户明确要原生可编辑 PPTX 时选结构化路线。
-不要为了走流程再次要求用户选择，也不需要默认导出所有格式。
+按 [制作入口](../SKILL.md) 决定交付。普通「做 PPT」默认交可编辑 PPTX，明确指定格式时直接交付。HTML、PDF、PNG 和视频使用实际检查过的 HTML 导出。
 
-自由 HTML 使用 `web_deck.py`，支持以下 PDF / PNG / 贴图 PPTX / 视频路径；不支持原生 PPTX。
-其编译和验收见 [web-composition.md](web-composition.md)。本篇 `spec / resolved / check` 命令仅适用结构化路线。
-
-| 格式 | 适用 | 限制 |
+| 格式 | v3 路线 | 边界 |
 | --- | --- | --- |
-| HTML | 浏览器演示、讲稿、可复现源 | 外部图片和本地字体需打包或内联，默认不是自包含文件 |
-| PDF | 阅读、打印、归档 | 文字与部分形状可为矢量；照片和当前 Canvas 图表是位图 |
-| PNG | 审稿、分享单页、贴图 PPTX | 内容不可编辑；默认以 3200×1800 捕获 |
-| 贴图 PPTX | 保持浏览器外观、在 PowerPoint 演示 | 每页一张图，不能改文字或图表数据 |
-| 原生 PPTX | 修改文字和支持的图表数据 | CSS 效果、文本引擎和字体可能不同，须回读验证 |
-| MP4 / GIF | 自动播放的逐页演示 | 不包含配乐或复杂多镜头制作 |
+| 可编辑 PPTX | 自由 HTML 用 `web_delivery.py release --pptx` 调用混合导出 | 文本框、原生表格、支持的 `data-pptx-chart` 图表及备注可编辑。复杂 CSS、SVG 和图像保存在底图中。 |
+| 原母版 PPTX | 现有成品用 `pptx_patch.py`，官方模板用 `pptx_inject.py` | 编辑与填充能力取决于模板布局、占位符及原文件结构。 |
+| 浏览器 HTML | `web_deck.py` | 浏览器体验、讲稿和制作源。外链素材仍有独立依赖。 |
+| PDF | `pdf.py` | 16:9 静态页，文字通常保留为字体或矢量，照片、Canvas 和部分 CSS 效果为位图。 |
+| PNG / 贴图 PPTX | `shots.py` 取帧后按需 `pptx_native.py --png-dir` | 贴图版每页一张，适用于明确优先保真且不需要内容编辑的交付。 |
+| MP4 / GIF | `animate.py` | 逐页自动播放。互动只捕获预设时间线，不附配音。 |
 
-## 导出前的两个问题
+## 交付前的资源条件
 
-生成 HTML 后**先不导出**。先问配图，再问格式；这是交付流程的一部分，不是额外审批。
-这一轮已经回答过的就跳过：配图已齐或用户已确认不要图 → 跳过第 1 问；格式已指定 → 跳过第 2 问。
+打开当前 HTML 放映，检查视觉主线、构图、色彩与已编排的动效。确认必要的素材、图表和字体已加载，核对目标格式要用的静态完成态。用 [配图流程](images.md) 接入用户提供的必要位图，回填后重新生成；用户需要先看缺图版本时标记为草稿并列明缺失资源。放映与静态画面验过后按指定格式导出。
 
-1. **配图还要吗？**
-   - 要：按 [配图流程](images.md) 交 `image-brief.md` 与回填路径，等用户生成或提供；不调用生图工具。回填后运行
-     `image_handoff.py --check <plan> --html deck.html`：退出 0 才进入导出，退出 1 就报出待补文件或残留的占位文字。
-   - 不要 / 纯文字：进入第 2 问，并在交付说明写"无配图，用户确认"。
-2. **导出 PDF 还是 PPTX？** 用户本轮已指定格式就不重复问；同时要多种就都列出来，按依赖顺序导出。
+HTML 默认打开就是演示，`?scroll` 可查看静态完成态。自由 HTML 的 `P` 打开独立讲者窗口，`O` 打开缩略图总览，`F` 进入全屏。讲稿写在页内 `<aside class="notes">`。浏览器可能限制弹窗；导出时核对静态页。需要便携 HTML 时检查全部 CSS、图片、字体及脚本的相对路径，换目录、断网回读一次。`fonts.py --embed` 只处理字体。
 
-只有用户明确说"不用管配图，直接导"才允许跳过第 1 问；此时导出物标为草稿，
-在交付说明里列出仍缺的图，不能当成品。缺图时 `pdf.py` 仍可能成功，所以工具成功
-不等于可以交付——判断依据是图位是否补齐，不是命令退出码。
+## 自由 HTML 导出
 
-| 情况 | 做法 |
-| --- | --- |
-| 有占位图位、用户还没回填 | 不导出；交提示词与回填路径，等图 |
-| 用户说"图不要了" | 问格式，导出；记录"用户确认无配图" |
-| 用户说"先导一版看看" | 明确是草稿；导出后列待补图，不能称完成 |
-| 图已回填但 `--check` 退出 1 | 报哪些文件缺或无效，不导出 |
-| 用户先要 PDF、后补齐图 | 第一版标草稿；补图后重导，不改口说第一版是成品 |
+新稿按 [确认与选样](style-evidence.md) 先确认主题和配色，再以同一主题和色板编译多个代表页候选，用 `review --pilot` 查看完成态。选定样页版本后扩到全稿。机制图和数据阅读可参考 [录音流转](../assets/examples/voice-flow.html) 与 [展馆试点](../assets/examples/museum-results.html) 的源文件。复制到项目中编译后查看，用自己的事实、构图、色彩和素材。样例分别演示用同一条录音串起处理阶段，以及先突出一个指标，再给出可追溯表格。
 
-"占位图位缺图不阻塞编译"说的是 HTML 能打开，不是这份导出可以交付；不能拿它当跳过提问的理由。
-
-## HTML 与讲稿
-
-下面是结构化路线的播放器。自由 HTML 普通打开即演示、`?scroll` 为静态阅读，
-方向键翻页、R 重播、F 全屏；它没有讲稿面板。
-
-HTML 默认逐页纵向堆叠；`P` 切换演示态，也可用 `?present` 进入。
-演示态支持方向键、空格、PageUp/PageDown、Home/End 和 `F` 全屏；Esc 回滚动态。
-几何始终以 1600×900 为基准，演示视图等比缩放，不改布局。
-
-`notes` 随 HTML 内嵌；`S` 打开讲稿面板，`B` 黑屏，`R` 重置计时。
-讲稿面板与幻灯片处于同一窗口，投屏时观众也能看到。它不是独立双屏讲者视图。
-生产文件中的壳层锚点由 `check.py` 验收，不能因只交 PDF 而手工删除壳层。
-
-字体可用 `fonts.py --embed` 内联。这个命令只处理字体，不会把图片等全部外部资源打包。
-交付 HTML 前检查每个资源路径；换目录和断网打开一次，再判断能否称为便携交付。
-第三方平台是否能嵌入 HTML 取决于其功能与权限，不能保证任意平台都能直接接收。
-
-## 统一的资源就绪条件
-
-PNG、PDF 和动画复用 `animate.py` 的 CDP 浏览器捕获路径，等待字体、图片解码与
-`window.__deck_charts_ready` 完成。缺图或图表失败会停止，不能把不完整画面当成功导出。
-需要系统 Chrome 与 `websockets`，依赖安装见 `../README.md`。
-
-PNG 按时间轴逐页捕获入场完成的静帧，不再按固定页间距裁超长图。`--count` 可选前 N 页预览，
-不能大于实际页数；最终交付应与 spec 页数一致。
-
-## 两种 PPTX
+完整稿以下命令从 skill 目录运行，替换项目路径和实际复核记录。已有图片计划时工具默认检查 HTML 同目录的 `image-plan.json`，自定义位置用 `--image-plan` 和 `--image-brief`。必要素材未到就按草稿提供。
 
 ```bash
-python3 scripts/pptx_native.py --png-dir pages -o deck.pptx
-python3 scripts/pptx_native.py deck.html -o editable.pptx
-python3 scripts/pptx_native.py --resolved resolved.deck.json -o editable.pptx
+python3 scripts/web_delivery.py review deck.html --out-dir checks --theme-json direction.json
+# 查看命令输出的 index.html 与逐页截图，并实际放映。使用同一次 review 输出的报告和 ID。
+python3 scripts/web_delivery.py release deck.html --report checks/review-REVIEW_ID/review.json \
+  --reviewed REVIEW_ID --review-note "封面与录音链路已在目标尺寸复看，表格放映字形与间距清楚" \
+  --pptx deck.pptx
+python3 scripts/soffice_safe.py deck.pptx --out-pdf checks/pptx-qa.pdf --png-dir checks/pptx-pages
 ```
 
-后两条共用构建核。`--resolved` 读取保存的测量合同，改过 spec、字体或风格后必须重新生成。
-导出前运行 `check.py spec.json deck.html --resolved resolved.deck.json` 检查合同一致性。
+`review` 把几何检查、设计信号和完成态截图放进同一证据目录。处理几何硬错误与待复核项。有意裁切或交叠且确认可读时，按 `web_check` 的局部例外写明理由。设计信号用来定位问题，以截图与实际放映判断，作者在 `--review-note` 记录看过什么。报告中的 `ready_for_visual_review` 表示可以开始目检。
 
-原生版采用实际测量的位置、字号、字重、对齐与行距，图片按 `object-fit` 和
-`object-position` 保持比例和焦点，中文另写东亚字体族。它记录字体名字，不嵌入字体文件；
-目标电脑缺字体仍可能替换。截图本身也不会变成可编辑的 UI 元素。
+`release` 核对本次报告和截图、skill 文件、浏览器在完成态实际请求的本地素材，以及指定的主题 JSON 和配图计划。文件变化后重跑复核。远程服务的响应内容、系统字体和仅交互后加载的资源要在目标环境另验。`--theme-json` 使用编译时同一份方向文件，未选样可省略。早期试导用 `pptx_hybrid.py`，原生表格或图表有数量要求时，正式导出加 `--min-tables` 或 `--min-charts`。最终仍按实际对象与内容回读。
 
-原生版的当前边界：
-
-- `combo` 尚无原生导出实现，会明确拒绝；需要这种图时，可交 HTML/PDF/贴图版，
-  或另行实现原生图表支持。不要把柱线组合图静默改成柱图。
-- 不支持任意 CSS、滤镜、颗粒、双墨错位与所有装饰效果。
-- SVG 支持有限：导出器可能栅格化，或只保留部分形状；需要矢量时改原生形状，或在导出前转成 PNG 并回读。
-- CSS `::before` 项目标记不会自动变成 PowerPoint 项目符号。
-- 浏览器与 PowerPoint 的换行机制不同；位置相同不代表排版逐像素相同。
-
-因此先用一张长标题页、一张图文页和一张图表页验证原生导出，再批量导出整套。
-
-## PDF
+只交 HTML、PDF、PNG 或视频时，`release` 省略 `--pptx`，然后按请求运行对应命令。以下 `N` 为实际页数。
 
 ```bash
 python3 scripts/pdf.py deck.html -o deck.pdf
-```
-
-走 Chrome 打印路径，基准页尺寸 1200×675 pt（对应 1600×900 CSS px）。打印 CSS 会隐藏
-演示壳层并关闭颗粒。文字通常保留为字体/矢量，图片、Canvas 与部分合成效果会栅格化。
-不能把“PDF”直接等同于“全矢量”。
-
-`pdf.py` 通过 Poppler 的 `pdfinfo` 逐页检查页数和页面尺寸，需在 PATH 中可用，或设
-`DECK_PDFINFO=/完整路径/pdfinfo`。工具缺失会给出明确提示，不能跳过尺寸验证。
-字体与位图统计用于辅助检查，不能代替打开文件检查缺字、分页和图表完整性。
-缺图时它可能仍然成功，输出只能叫草稿；先走[导出前的两个问题](#导出前的两个问题)。
-
-## 交付演练
-
-先完成[导出前的两个问题](#导出前的两个问题)，再按依赖顺序运行；`N` 换成实际页数，只执行用户选定且素材就绪的格式：
-
-```bash
-python3 scripts/validate_spec.py deck.spec.json
-python3 scripts/render.py deck.spec.json -o deck.html --resolved resolved.deck.json
-python3 scripts/check.py deck.spec.json deck.html --resolved resolved.deck.json
-python3 scripts/image_handoff.py --check image-plan.json --html deck.html   # 退出 1 就停，回去问图
 python3 scripts/shots.py deck.html --out-dir pages --count N
-python3 scripts/pdf.py deck.html -o deck.pdf
-python3 scripts/pptx_native.py --png-dir pages -o deck.pptx
-python3 scripts/pptx_native.py deck.html -o editable.pptx
+python3 scripts/pptx_native.py --png-dir pages -o raster.pptx
 python3 scripts/animate.py deck.html -o deck.mp4
 ```
 
-`check.py` 验 HTML，不替代最终格式的检查。验收至少覆盖：
+底图内容按图像编辑。浏览器、LibreOffice 与 PowerPoint 的字形、换行和位置可能不同。混合导出会为文字框和表格里的中文从 CSS 字体栈选取已知的东亚字族。目标电脑仍需安装所用字体，PPTX 记录字体名称。Morph 在支持的 PowerPoint 中验证播放，OOXML 验证能确认转场结构。
 
-1. 整套缩略图：页数正确，节奏与主题统一，没有空白或重复页。
-2. 关键页实际尺寸：标题、正文、图例、来源可读，图片完整，数据系列齐全。
-3. 最终格式回读：PDF 逐页渲染；PPTX 在目标宿主或可用 LibreOffice 中打开；视频抽查
-   起始、入场完成与结束画面。没有宿主时说明原生 PPTX 只完成结构验证。
+## 已有结构化 spec 的导出
 
-像素差只辅助发现偏移，不能当作审美分数；颜色改变、数据丢失、错字和不合理换行应直接核对。
-发布前的视觉检查项见 `visual-quality.md`。
+已有 `deck.spec.json` 或 `resolved.deck.json` 沿用 [结构化兼容管线](pipeline.md)：
+
+```bash
+python3 scripts/check.py deck.spec.json deck.html --resolved resolved.deck.json
+python3 scripts/pptx_native.py --resolved resolved.deck.json -o editable.pptx
+# 或读结构化 render.py 生成、含 manifest 的 HTML
+python3 scripts/pptx_native.py deck.html -o editable.pptx
+```
+
+改过 spec、样式或字体后重生成 resolved。该导出器对 `combo`、复杂 CSS 效果与 SVG 的支持有限。先验证本稿需要编辑的对象。结构化播放器默认纵向堆叠，`P` 切换演示态，`S` 打开同窗口讲稿面板。
+
+## 回读最终文件
+
+1. 确认页数、页面尺寸和完整资源。PDF 脚本使用 Poppler `pdfinfo` 核对 1200×675 pt，可用 `DECK_PDFINFO` 指定路径。
+2. 看全套缩略图和关键页实际尺寸，核对换行、字形、图表数据、裁切和备注。视频抽查起始、入场完成和结束。
+3. 使用 PowerPoint 或可用的 LibreOffice 打开 PPTX。只完成 OOXML 回读时，注明实际验证范围。导出和机器检查均由 [视觉审稿](visual-quality.md) 补足。

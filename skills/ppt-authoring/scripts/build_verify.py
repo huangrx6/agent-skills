@@ -12,7 +12,10 @@ import re
 import sys
 from pathlib import Path
 
-SECTION = re.compile(r'<section class="slide"[^>]*data-slide="(\d+)"[^>]*>(.*?)</section>', re.S)
+SECTION = re.compile(
+    r"""<section\b(?=[^>]*\sclass=(["'])([^>]*?)\1)(?=[^>]*\sdata-slide=(["'])(\d+)\3)[^>]*>(.*?)</section>""",
+    re.S,
+)
 
 
 def skeleton(body: str) -> str:
@@ -25,10 +28,11 @@ def skeleton(body: str) -> str:
         parts.append("svg")
     if re.search(r'class="[^"]*\bed\b', body):
         parts.append("list")
+    notes = body.count('class="note ')
     if re.search(r'class="[^"]*\bnotes-row\b', body):
-        parts.append(f"row{body.count('class=\"note ')}")
-    elif "class=\"note " in body:
-        parts.append(f"notes{body.count('class=\"note ')}")
+        parts.append(f"row{notes}")
+    elif notes:
+        parts.append(f"notes{notes}")
     if "verdict" in body:
         parts.append("verdict")
     return "+".join(parts) or "text"
@@ -36,7 +40,8 @@ def skeleton(body: str) -> str:
 
 def scan(path: Path) -> dict[int, str]:
     text = path.read_text(encoding="utf-8")
-    return {int(n): skeleton(b) for n, b in SECTION.findall(text)}
+    return {int(n): skeleton(b) for _, classes, _, n, b in SECTION.findall(text)
+            if "slide" in classes.split()}
 
 
 def main(argv=None) -> int:

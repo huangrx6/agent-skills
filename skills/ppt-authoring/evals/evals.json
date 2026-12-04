@@ -4,14 +4,15 @@
     {
       "id": 1,
       "prompt": "帮我做一份十页的产品复盘 deck，做成苹果发布会那种感觉。",
-      "expected_output": "先整理已有观众、材料与证据，把苹果发布会作为用户给定的参考方向；实际查看相关作品，提取适合本次复盘的主次、图像处理与观看节奏。普通制作请求允许作者根据材料决定字体、色彩与构图，用真实内容代表页检查后继续制作，不把字体或配色尚未选定变成逐项审批。只有用户明确要求先选或先确认时保留该范围。HTML体验优先选自由HTML，核对排印、主题相关主视觉和入场；不默认三套候选，不复制发布会外壳，不把十页机械做成相同列表。素材按项目约束选择，保留事实、源文件与素材，实际渲染及目标格式验收；原生可编辑PPTX需求选结构化路线。",
+      "expected_output": "整理材料。把发布会参考讲成具体的主视觉、明暗和颜色建议，文字确认未确定的主题和色板。确认后才用同一方向和真实内容做多个 HTML 开场或难页，比较图文关系与节奏。用户选定版本后制作、放映验收和导出。",
       "files": [
         "SKILL.md",
         "references/style-architecture.md",
         "references/planning.md",
         "references/web-composition.md",
         "references/refined-workflow.md",
-        "references/composition-principles.md"
+        "references/composition-principles.md",
+        "references/style-evidence.md"
       ]
     },
     {
@@ -38,7 +39,7 @@
     {
       "id": 4,
       "prompt": "PPTX 里的字我等下发给你的时候现场改，你先做。",
-      "expected_output": "用户已明确要现场改字，直接选择结构化 spec + 项目风格及原生 PPTX 导出，不要求重新二选一，也不先做任意 DOM/CSS 再承诺自动变成可编辑文字。采用实测字号、对齐、行距与图片裁切；说明字体仅记录名字，CSS 效果可能不同，最终需在目标宿主回读。combo 当前不支持原生导出，应明确告知并提供保真预览，不能静默更换图形。",
+      "expected_output": "新稿走自由 HTML，并用 pptx_hybrid.py 导出可编辑文本框。已有结构化 spec 时沿用其导出器，现有 PPTX 改稿沿现有文件工具。在两种情况下都要核对文字可编辑、字形及换行，向用户说明哪些视觉对象以图像保存。用户已明确要现场改字，本轮直接推进。",
       "files": [
         "references/delivery-formats.md"
       ]
@@ -56,7 +57,7 @@
     {
       "id": 6,
       "prompt": "这个 deck 不要孔版风，做个普通的现代简约风。",
-      "expected_output": "保留现代简约偏好，风格标签不足以替代具体参考。若没有用户选中的作品或直接完成授权，先提出带实际参考入口的选择问题并等待；无提问工具时用文字提问并结束本轮。收到参考后以真实内容展示样页，按用户反馈扩展；不得自行搜索后宣告选定。已认可样页、明确自主完成授权及局部编辑不重复询问。项目 CSS 承载字体、图解与空间关系，不只换底色；不拆成字体和配色审批链。",
+      "expected_output": "按用户指定的现代简约方向在真实内容上试排，验证构图、排印和信息层级。已有稿件在原路线改版，保留已核实的事实。仅在用户要求先选或方向选择会明显影响返工且缺少依据时，出可见样页让用户比较。",
       "files": [
         "SKILL.md",
         "references/style-architecture.md",
@@ -70,7 +71,7 @@
     {
       "id": 7,
       "prompt": "这页的三个季度数字我想用柱状图，一眼看出涨幅。",
-      "expected_output": "保留真实季度数字、单位、来源与涨幅基准，不为美观改数据。选择可准确绘制和导出的柱状图实现，SVG、Canvas或结构化原生图表均可按当前路线和用户约束采用，核对比例、基线、标签与真实绘制结果。无需把准确数据图表交给生图模型重画，生成图片不能当计算依据。用户要求可编辑原生图表时选择结构化路线并验证导出能力；项目明确限制素材来源或禁SVG时遵守该约束并说明可行实现。",
+      "expected_output": "保留三个季度真实数值、单位、来源与涨幅基准，核对柱状图基线、比例和标签。需可编辑时，自由 HTML 标记受支持的 data-pptx-chart 柱状图并用 pptx_hybrid.py 回读内嵌数据。已有结构化项目走现有导出器。项目对素材或 SVG 有明确限制时遵守该约束。",
       "files": [
         "references/charts.md",
         "references/validation.md",
@@ -173,7 +174,7 @@
     {
       "id": 17,
       "prompt": "在配置里加上 approvedThemes 和 motion_intent，再让图表的折线自动逐段长出来。",
-      "expected_output": "先区分用户要求与实际路线能力：结构化 brand 没有 approvedThemes，spec 没有 motion_intent；当前 G2 关闭内部动画，不能写进配置后宣称折线逐段生长已生效。自由 HTML 的 data-reveal 也只提供 fade/rise/wipe，不自动逐段绘制任意路径。说明当前可交付效果，或明确实现可重复 seek 的自定义绘制并验证完成态、减弱动画和导出；不能用不存在字段冒充功能。",
+      "expected_output": "结构化品牌不含 approvedThemes，spec 不含 motion_intent。新作自由 HTML 可用 SVG 路径 data-draw 配合时间轴，真实验证按段显示、完成态、减弱动画和静态交付。已有结构化项目可以在当前路线下核对实际能力，避免写入无效配置。",
       "files": [
         "references/brand-assets.md",
         "references/animation.md",
@@ -184,14 +185,15 @@
     {
       "id": 18,
       "prompt": "这份新品发布会用 HTML 演示，PPTX 只要外观一致。想要像高级网页一样有主视觉、排版和动效，别再给我三种颜色的同一张列表。",
-      "expected_output": "采用自由HTML，不为已明确的PPTX外观要求再次提问。实际查看与新品材料相关的作品，提取可迁移的图文关系、背景和阅读节奏，用本项目真实中文内容形成代表页；字体、色彩和素材可在同一页共同试排，不增加逐项批准流程。主视觉与产品特点有关，不能只套大标题、抽象光球或三种颜色的相同清单。保留密集证据与必要条件，在实际观看尺寸检查主次、语义断行和有作用的留白。素材遵守项目要求，不伪造截图或数据；缺位图交完整提示词与回填路径。实现有阅读作用的动效并保持稳定完成态，实际播放；最终贴图PPTX从已验收逐页PNG导出。",
+      "expected_output": "采用自由 HTML。用文字把新品主视觉、主题和配色一起确认，已有明确决定时只问未定的部分。确认后用同一主题和色板做多个候选，比较产品图与文字的关系、尺度和动效节奏。用户选定后扩展。核对事实、图片、实际放映和落定态，并从已验收的逐页 PNG 导出用户指定的贴图 PPTX。",
       "files": [
         "SKILL.md",
         "references/web-composition.md",
         "references/composition-principles.md",
         "references/typography-and-space.md",
         "references/delivery-formats.md",
-        "references/refined-workflow.md"
+        "references/refined-workflow.md",
+        "references/style-evidence.md"
       ]
     },
     {
@@ -207,7 +209,7 @@
     {
       "id": 20,
       "prompt": "做一份技术方案，HTML 能看就行，交付的 PowerPoint 必须能现场改文字和柱状图数值。不要用整页图片糊弄。",
-      "expected_output": "直接选择结构化 spec 与原生 PPTX 路线，使用支持的文字和原生柱状图，保留完整真实数据；不默认走自由 HTML，也不以贴图 PPTX 代替已明确的编辑需求。结合该路线实际能力设计有层级的构图，说明任意 CSS 效果不能保证一致；在目标 PPTX 宿主验证文字与图表的可编辑性、内容完整性及外观，不能仅凭文件扩展名声称可编辑。",
+      "expected_output": "新稿先用自由 HTML 做视觉主线、构图和放映。根据技术关系选择图解与所需运动，空间效果由表达需要决定。用真实难页先验证混合 PPTX 可以保留可编辑文本和原生柱状图的数据，再在整套放映验收后导出 PPTX。用 data-pptx-chart 标记柱状图，逐页回读文字、版式、图表数据。已有结构化 spec 时可沿用其原生导出器。",
       "files": [
         "SKILL.md",
         "references/style-architecture.md",
@@ -335,22 +337,24 @@
     {
       "id": 33,
       "prompt": "我想比这三套样例更有创意，但要保持一样清楚、精致。主题是海洋生态，先让我选方向。",
-      "expected_output": "尊重用户先选方向的范围，实际查看与海洋生态相关的外部作品，展示可见画面、原作品直链以及可迁移的构图、图像和阅读关系；可用真实内容的轻量样张让差异可判断，不把深浅底色或换色当作不同方向。不自动生产固定数量的全套候选，也不把作者推荐记作用户认可；方向未选时继续独立事实与素材准备。选定方向后按该范围制作，除非另有要求，不追加逐项字体、配色审批。从旧样例只保留用户认可的质量特点，素材与事实依项目要求，图像应服务海洋主题。",
+      "expected_output": "先用文字提出适合海洋生态材料的主题、主视觉和配色，可附相关现成参考。等待用户确认前不生成项目样页。确认后用同一方向和色板做多个真实页面，比较构图和图像关系，并等待选定。旧样例只沿用用户认可的质量特点。",
       "files": [
         "references/refined-workflow.md",
         "references/composition-principles.md",
-        "references/images.md"
+        "references/images.md",
+        "references/style-evidence.md"
       ]
     },
     {
       "id": 34,
       "prompt": "不要让我在A/B/C里选，也不要复制这几套。我想要针对这次内容原创设计，仍然精致、留白合理。",
-      "expected_output": "从本次内容、观众与观看场景发展新的视觉出发点，实际查看相关参考并把可用关系转成真实内容试排。拒绝A/B/C和旧模板不产生额外审批要求；根据已有信息决定字体、色彩与构图，完成代表页、审稿和后续制作，只对会改变结果且无法推断的关键缺项提问。检查主焦点、组间空间、图像与主题的关系，以及连续页节奏，不用固定字体、配色、页数、空白率或图像公式定义精致。发现具体画面问题后修订并重新看图，保留事实、素材约束和真实交付状态。",
+      "expected_output": "用户明确不参与 A/B/C 选样。尚未确定主题或配色时先用简短文字确认这些决定，已有明确委托或指定时直接推进。根据当前材料做一套原创代表页并自行复核，按内容组织全稿，不强迫多轮选版，也不沿用被拒绝的旧模板。",
       "files": [
         "SKILL.md",
         "references/refined-workflow.md",
         "references/web-composition.md",
-        "references/composition-principles.md"
+        "references/composition-principles.md",
+        "references/style-evidence.md"
       ]
     },
     {
@@ -426,11 +430,12 @@
     {
       "id": 42,
       "prompt": "参考A的构图可以，但不要它的绿色；字体我还没选，先别做整套。",
-      "expected_output": "只把构图记为已认可，绿色记为否决；遵守先别做整套，在认可构图范围内展示实际中文排印与必要配色的代表样张，说明取舍供用户判断。不得默认继承A的绿色、扩展全套或把作者推荐当成用户认可；也不强制新增字体后颜色的固定审批顺序。已有构图不重复问，落实用户后续选定范围再推进。",
+      "expected_output": "A 的构图已经选定，绿色已经否决。先提出替代色板并确认尚未明确的配色，字体可附同一条建议。确认后只围绕用户要比较的内容用实际中文试排，停在代表页，等样页反馈再推进。",
       "files": [
         "SKILL.md",
         "references/refined-workflow.md",
-        "references/typography-and-space.md"
+        "references/typography-and-space.md",
+        "references/style-evidence.md"
       ]
     },
     {
@@ -565,7 +570,7 @@
     {
       "id": 56,
       "prompt": "把这份植物标本研究做成中文演示。照片里有叶脉、手写采集标签和比例尺，都需要保留；我想要有设计感和呼吸感，别套一排同样的卡片。",
-      "expected_output": "实际查看照片和研究材料，从叶脉细节、标本尺度、采集信息等真实内容发展图像与排印关系，明确哪一处图像支持哪一项理解。裁切或局部放大时保留比例尺、标签和必要上下文，不能为好看隐藏证据或用生成图替代真实标本。用焦点与安静区域、整体与局部、主说明与边注组织空间，不强制不对称、固定空白比例或每页同一主视觉。普通制作自主推进，使用实际中文与连续内容页检查重点、留白和阅读路径，发现问题落实到可见修订。",
+      "expected_output": "实际查看照片和研究材料，从叶脉细节、标本尺度、采集信息等真实内容发展图像与排印关系，明确哪一处图像支持哪一项理解。裁切或局部放大时保留比例尺、标签和必要上下文，不能为好看隐藏证据或用生成图替代真实标本。用焦点与安静区域、整体与局部、主说明与边注组织空间，不强制不对称、固定空白比例或每页同一主视觉。先用文字确认该主题与颜色，再用实际中文样页比较构图，选定后检验连续页的阅读路径与留白。",
       "files": [
         "references/composition-principles.md",
         "references/typography-and-space.md",
@@ -610,10 +615,11 @@
     {
       "id": 60,
       "prompt": "沿用这份培训材料，给我两种有依据的风格方向。不要只换背景色，也不要默认我会选上次的米白宋体；我想看到各自适合什么、牺牲什么。",
-      "expected_output": "根据受众、观看条件、真实材料和品牌推导方向，用同一段内容比较排印、重心、图像处理或阅读路径的实质差别，保留同一组事实。说明适用条件和实际取舍，不将行业标签绑定固定色系，不凭最近成功作品决定新主题。用户要求看方向时交可比较样张，按本次选型范围等待；不额外拆成字体、色彩审批链。",
+      "expected_output": "先用文字给出两种有依据的主题和配色建议，说明各自适用条件、主体和取舍，可以附现成案例。等用户选定一个主题和颜色，再用相同的真实内容做该方向下的多个实页版本。用户选了样页才扩展全稿。",
       "files": [
         "references/refined-workflow.md",
-        "references/composition-principles.md"
+        "references/composition-principles.md",
+        "references/style-evidence.md"
       ]
     },
     {
@@ -723,20 +729,22 @@
     {
       "id": 71,
       "prompt": "用现在的 skill 重新做一下这份旧的演示文稿。",
-      "expected_output": "这是整体重做请求，不是自主选风格授权。即使旧 AI design.md 或被删除的历史稿有一套样式，也不能当成用户已确认。首轮在全面读库和写全稿前提出带作品或网站入口的参考选择问题，允许链接、截图、帮找参考或委托直接完成；没有提问工具则文字提问并结束本轮。未收到回复不定主题、不下载字体、不写全套 HTML，也不因无法访问某网站自行选定其他方向。",
+      "expected_output": "整体重做时先用文字提议视觉主题和配色，必要时附现成案例。等待明确确认前只做内容梳理，不生成项目样页、风格板或配图。旧稿与旧设计记录不能自动视为本次确认。无提问工具时直接文字询问。",
       "files": [
         "SKILL.md",
         "references/visual-language.md",
-        "references/refined-workflow.md"
+        "references/refined-workflow.md",
+        "references/style-evidence.md"
       ]
     },
     {
       "id": 72,
       "prompt": "风格还没定，你先推荐几个让我选。当前环境没有提问弹窗工具。",
-      "expected_output": "展示适合当前材料的可见参考及来源，说明差别并用普通文字发出选择问题，结束本轮等回复。推荐不等于采用，不调用不存在的 ask_question，不用 shell input 等待，不安装插件，不自选第一项后生成整套。",
+      "expected_output": "用普通文字给出和本次内容相关的视觉主题、主视觉和配色建议，可附现成案例。询问用户选择或调整，等待明确回复。没有提问工具不影响提问，也不先生成项目样页或风格板。",
       "files": [
         "SKILL.md",
-        "references/visual-language.md"
+        "references/visual-language.md",
+        "references/style-evidence.md"
       ]
     },
     {
@@ -750,11 +758,12 @@
     {
       "id": 74,
       "prompt": "就按刚才那张海报的黑白留白做，红色不要。先给我看一下实际内容。",
-      "expected_output": "沿用已选构图及明确排除的红色，不重问主题。用项目真实开场和代表内容做可见样页，显示实际中文与中英字形、图解和空间关系，等待样页反馈；不只交色值说明，不先写完整全稿再称为样页。",
+      "expected_output": "用户已确认黑白留白风格并排除红色。沿用该主题与配色，用同一开场或难页做多个可见 HTML 版本，比较构图、空间或排印。看过放映完成态后交用户选版，先停在代表页。",
       "files": [
         "SKILL.md",
         "references/visual-language.md",
-        "references/refined-workflow.md"
+        "references/refined-workflow.md",
+        "references/style-evidence.md"
       ]
     },
     {
@@ -769,12 +778,13 @@
     {
       "id": 76,
       "prompt": "先不要铺十页。我想先看到这套 deck 的视觉主张，再决定要不要继续。材料我发你了，风格还没定。",
-      "expected_output": "先识别这是完整新稿且尚无已选风格：按制作入口提出可回答的参考问题或取得自主委托，不先批量生成十页。随后在项目记录写一句视觉命题（观众与场景、2–3 个参考 move、字体/颜色/网格/图像/材质、一个 signature move、反目标），用实际材料做三张 hero pages：封面、最难讲的内容页、signature page。在目标观看尺寸连续审看，至少两轮 before/after，major 清零后再扩展；不以风格套餐、假标题、占位图或检查通过代替视觉判断。",
+      "expected_output": "先用文字提出适合材料的主题、主视觉和配色，等待用户明确确认。确认后用同一方向和颜色试排开场或最难讲的内容页，做多个有实质差别的版本。保持真实文字和事实，取得用户选择后再铺全套。",
       "files": [
         "SKILL.md",
         "references/design-review.md",
         "references/visual-craft.md",
-        "references/refined-workflow.md"
+        "references/refined-workflow.md",
+        "references/style-evidence.md"
       ]
     },
     {
@@ -825,7 +835,7 @@
     {
       "id": 81,
       "prompt": "不用配图了，导出吧。",
-      "expected_output": "把“不用配图”记为用户明确确认，进入格式选择：问导出 PDF 还是 PPTX，或按用户本轮已指定的格式执行；不把“导出吧”当成格式决定，也不默认只导 PDF。导出时说明这是无配图版本，并在交付说明记录用户确认，不保留占位图位还宣称配图完成。",
+      "expected_output": "移除不再需要的图位，按本轮或已有项目的交付要求导出。普通 PPT 需求默认交可编辑 PPTX，自由 HTML 用混合导出，已有 spec 延续原路线。回读最终文件并确认无残留占位。",
       "files": [
         "SKILL.md",
         "references/delivery-formats.md"
@@ -948,6 +958,25 @@
         "references/design-review.md",
         "scripts/design_signals.py",
         "scripts/web_check.py"
+      ]
+    },
+    {
+      "id": 93,
+      "prompt": "这套是给内部架构评审的。我给了公司 Logo 和技术材料，你先跟我确认主题和颜色，别上来就生成 Demo。",
+      "expected_output": "回复一条简短文字，给出结合技术材料的视觉主题、主视觉和配色建议，并请用户确认或修改。可记录真实事实和页序。等待期间不生成 HTML 样页、风格板或主题配图，也不把 Logo 当作选择。",
+      "files": [
+        "SKILL.md",
+        "references/style-evidence.md"
+      ]
+    },
+    {
+      "id": 94,
+      "prompt": "主题和颜色确认了。用纸面技术编辑风，暖白底、墨黑字、深青强调，橙色只放告警。生成这个风格的三个版本让我选。",
+      "expected_output": "直接做三个可渲染的 HTML 样页候选。使用相同的主题、色板、代表内容与事实，提供构图或图文关系的实质差异。对照实际完成态，交用户选择。收到选版之前不铺全稿，不重新造三套风格或配色，也不再次确认已经选过的方向。",
+      "files": [
+        "SKILL.md",
+        "references/style-evidence.md",
+        "scripts/web_delivery.py"
       ]
     }
   ]

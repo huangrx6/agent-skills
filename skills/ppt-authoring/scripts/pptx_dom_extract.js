@@ -35,6 +35,36 @@
     return true;
   }
 
+  function nativeCellText(cell, slide) {
+    const text = (cell.innerText || cell.textContent || '').replace(/\r/g, '').trim();
+    if (!cell.children.length) return text;
+    // innerText retains HTML whitespace but omits a CSS gap between adjacent
+    // inline values. Preserve visible separation in the native cell text.
+    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+    const separators = [];
+    let node, cursor = 0, previous = null;
+    while ((node = walker.nextNode())) {
+      const token = node.nodeValue.trim().replace(/\s+/g, ' ');
+      if (!token || !isVisible(node.parentElement, slide)) continue;
+      const start = text.indexOf(token, cursor);
+      if (start < 0) return text;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0);
+      const first = rects[0];
+      if (previous && first && start === cursor &&
+          first.left - previous.right >= 3 &&
+          Math.min(first.bottom, previous.bottom) - Math.max(first.top, previous.top) >= Math.min(first.height, previous.height) / 2) {
+        separators.push(start);
+      }
+      previous = rects.at(-1);
+      cursor = start + token.length;
+    }
+    let result = text;
+    for (const index of separators.reverse()) result = result.slice(0, index) + ' ' + result.slice(index);
+    return result;
+  }
+
   window.__pptExtractSlides = function () {
     const slides = Array.from(document.querySelectorAll('section.slide'));
     return slides.map((slide, slideIdx) => {
@@ -125,7 +155,7 @@
             }
             colCount += colSpan;
             cells.push({
-              text: (cell.innerText || cell.textContent || '').replace(/\r/g, '').trim(),
+              text: nativeCellText(cell, slide),
               isHeader: cell.tagName === 'TH' || Boolean(cell.closest('thead')),
               colSpan: colSpan,
               rowSpan: rowSpan,
@@ -133,6 +163,7 @@
               color: fg.slice(0, 3),
               borderColor: borderB ? borderB.slice(0, 3) : null,
               fontFamily: cleanFontFamily(cs.fontFamily),
+              fontStack: cs.fontFamily,
               fontSizePx: Math.round(parseFloat(cs.fontSize) * sy * 100) / 100,
               fontWeight: parseInt(cs.fontWeight, 10) || (cs.fontWeight === 'bold' ? 700 : 400),
               align: cs.textAlign || 'left'
@@ -244,6 +275,7 @@
           w: Math.round(boxW * sx * 100) / 100,
           h: Math.round(boxH * sy * 100) / 100,
           fontFamily: cleanFontFamily(cs.fontFamily),
+          fontStack: cs.fontFamily,
           fontSizePx: Math.round(parseFloat(cs.fontSize) * sy * 100) / 100,
           fontWeight: parseInt(cs.fontWeight, 10) || (cs.fontWeight === 'bold' ? 700 : 400),
           italic: cs.fontStyle === 'italic' || cs.fontStyle === 'oblique',
